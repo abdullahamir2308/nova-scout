@@ -26,3 +26,6 @@ deploy/wireguard/generated/
 build/
 backups/
 *.dump
+
+# Claude Code agent worktrees (one per parallel workstream)
+.claude/worktrees/
