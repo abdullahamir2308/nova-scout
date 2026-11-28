@@ -594,7 +594,7 @@ def check_server_source(server):
         raise AssertionError("fetch_tenant() must take the database and role from auth.dash_names()")
     if len(re.findall(r"self\.connect\(", server)) != 2:
         raise AssertionError("web/server.py opens a tenant connection somewhere other than fetch_tenant/fetch_legacy")
-    reads = re.findall(r"""(?:query|headers|form)(?:\.get\(|\[)["']tenant""", server)
+    reads = re.findall(r"""(?:query|headers|form|url|path)(?:\.get(?:_all)?\(|\[)["'][^"']*tenant""", server, re.I)
     if reads != ['form["tenant'] or 'self.app.switch(sess, form["tenant"])' not in server:
         raise AssertionError("web/server.py reads a tenant from the request other than the operator's selector "
                              "form (%r)" % reads)
