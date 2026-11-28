@@ -189,11 +189,12 @@ lives at run time. **Build** = baked into the tenant's workflow JSON (rebuild + 
   `site_state = 'active'`; a missing row refuses** (fail closed). W3 adds the guard; W1 writes the value;
   W2's sync never writes it.
 - **SENDING_SET** — unpublished on a standby site, always (hard rule, tested):
-  `send0001`, `followup0001`, `followupSites01`, `mailwatch0001`, `reply0001`, `sendreply0001`, `digest0001`.
+  `send0001`, `followup0001`, `followupSites01`, `mailwatch0001`, `reply0001`, `sendreply0001`, `digest0001`,
+  `gpunudge01` (W4's "turn the PC on" nudge).
 - **PIPELINE_SET** — also unpublished on a standby site, because a standby database is overwritten by the next
   switch (work done there is lost, and Contact Lookup spends Apollo credit):
   `ingestionIchgcp01`, `enrichment01`, `scoring0001`, `contacts0001`, `drafting0001`, `draftingSites01`,
-  `trialsites0001`, and W6's new ingestion ids. `imaphealth0001` stays published on both (read-only check;
+  `trialsites0001`, and W6's `ingestCsv01`, `ingestOverture01`. `imaphealth0001` stays published on both (read-only check;
   its alerts go to the operator).
 - On an active site exactly `tenant.workflows.published` is published.
 - The PC on start: if `deploy/sites/cloud.json` says no cloud exists (`"exists": false`), the PC is active.
@@ -262,7 +263,18 @@ Tenant roots: `SCOUT_TENANTS_DIR` (default `<repo>/tenants`), site configs `SCOU
   produces **byte-identical** `n8n/workflows/*.json` to today's, except where the plan changes them (W4's gate,
   W3's site_state guard). That is the regression test.
 - `python n8n/build_tenant.py --tenant <id> --site <site> [--out DIR]` (W2) builds one tenant's whole set into
-  `build/<site>/<id>/workflows/` (default). Each stage build reads the tenant via `tenants.tenant.current()`.
+  `build/<site>/<id>/workflows/` (default). Each stage build reads the tenant via `tenants.tenant.current()`
+  and writes to `SCOUT_BUILD_OUT` when set (default: `n8n/workflows/`, as today). A build never writes
+  `n8n/workflows/` for any tenant but `amitrix` on `pc`.
+- **Which builder builds what.** `market: clinical` → today's stage builders. `market: b2b` → W6's
+  `n8n/b2b/build_workflow.py` builds `ingestCsv01`, `ingestOverture01` and the b2b versions of `enrichment01`,
+  `scoring0001`, `drafting0001` (same ids, so Send and the rest are shared); `contacts0001` and every
+  `n8n/sendtrack` workflow come from their usual builders for both markets. `draftingSites01`,
+  `followupSites01`, `ingestionIchgcp01`, `trialsites0001` are clinical only.
+- **Follow-up wording by market.** The sendtrack build embeds drafting's `code_template.js` for follow-ups; for
+  `b2b` it embeds `n8n/b2b/code_b2b_template.js`, which exports the same functions with the same signatures.
+- **The GPU gate** (W4) is reusable: `n8n/gpu_gate/gate.py` returns the nodes and connections to put in front of
+  an Ollama call; clinical enrichment and scoring use it (W4), b2b ones too (W6 leaves the hook, W7 wires it).
 - **T7 — no ambient identity.** For a tenant other than `amitrix`, a build or script must not read any
   `NOVASCOUT_*` variable or the root `.env`. Only `amitrix` may fall back to them. A test proves it by building a
   `dry` tenant with the real `NOVASCOUT_*` exported and asserting none of their values appear in the output.
@@ -289,7 +301,19 @@ Tenant roots: `SCOUT_TENANTS_DIR` (default `<repo>/tenants`), site configs `SCOU
   switch tenants), `disabled`. The tenant id used for a query comes from the server-side session, never from the
   request.
 
-### 8e. Dry runs
+### 8e. The opt-out line
+
+- When `opt_out.enabled`, the line `opt_out.text` is the **last line of the body**, after the signature, separated
+  from it by one blank line: `body.rstrip() + "
+
+" + text`. Exactly once. Nothing after it.
+- Send's guard (W3): for a `client` tenant, or any tenant with `opt_out_enabled = 'true'` in `settings`, Send
+  refuses a body whose last line is not exactly `settings.opt_out_text`. Templates add it (drafting: W3;
+  b2b: W6, same rule); Send never adds it.
+- Mailbox Watch strips the line from quoted text before looking for opt-out words, as it already does for the
+  retired 2026-10-19 sentence — otherwise a quoted "reply 'no'" would blocklist every replier.
+
+### 8f. Dry runs
 
 - `dry…` tenants only. Contacts are rewritten to `@dryrun.invalid`; SMTP goes to the sink (`n8n/sendtrack/dryrun/
   smtp_sink.js` or the sim site's sink container); a real mailbox password is refused. Never `setdefault` a

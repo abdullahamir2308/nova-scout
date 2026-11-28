@@ -25,9 +25,9 @@ SITES = ("pc", "cloud", "sim")
 
 # docs/tenancy.md section 6. A standby site has every one of these unpublished.
 SENDING_SET = ("send0001", "followup0001", "followupSites01", "mailwatch0001", "reply0001", "sendreply0001",
-               "digest0001")
+               "digest0001", "gpunudge01")
 PIPELINE_SET = ("ingestionIchgcp01", "enrichment01", "scoring0001", "contacts0001", "drafting0001",
-                "draftingSites01", "trialsites0001")
+                "draftingSites01", "trialsites0001", "ingestCsv01", "ingestOverture01")
 
 SECRET_KEYS = ("MAILBOX_PASSWORD", "OPERATOR_EMAIL", "N8N_ENCRYPTION_KEY", "N8N_OWNER_PASSWORD",
                "DB_OWNER_PASSWORD", "DB_DASH_PASSWORD", "APOLLO_KEY", "ANTHROPIC_API_KEY")
