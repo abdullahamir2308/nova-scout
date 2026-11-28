@@ -359,8 +359,8 @@ def load_index_countries():
     land in leads.country. Committed precisely so this question -- does every
     country the pipeline can ingest have a clock? -- is answerable offline:
     ichgcp.net 403s the dev machine, so nothing here may ask it."""
-    root = os.path.abspath(os.environ.get(
-        "NOVASCOUT_SCRAPER_ROOT", os.path.join(HERE, "..", "..")))
+    root = os.path.abspath(_tenant.legacy_env(  # tenancy (W2): rule T7
+        "NOVASCOUT_SCRAPER_ROOT", os.path.join(HERE, "..", ".."), TENANT_ID))
     if root not in sys.path:
         sys.path.insert(0, root)
     from scraper import geography as geo
