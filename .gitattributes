@@ -24,3 +24,10 @@ data/*.csv -text
 # copy is not equivalent.
 *.docx binary
 *.pyc binary
+
+# Files that run on Linux (the cloud server, containers) must keep LF even in this
+# autocrlf=true Windows clone: a CRLF shell script fails with "\r: command not found".
+*.sh text eol=lf
+Caddyfile text eol=lf
+*.conf text eol=lf
+deploy/** text eol=lf
