@@ -1,0 +1,463 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/abdullahamir2308/nova-scout/tenants/schema.json",
+  "title": "Scout tenant",
+  "description": "One tenant's settings (docs/tenancy.md section 5). Frozen by W0 on 2026-11-28: keys may be added by W7 only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "kind",
+    "display_name",
+    "slot",
+    "sites",
+    "market",
+    "sender",
+    "mailbox",
+    "icp",
+    "lead_sources",
+    "workflows"
+  ],
+  "properties": {
+    "$comment": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{2,19}$"
+    },
+    "kind": {
+      "enum": [
+        "operator",
+        "client"
+      ]
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "slot": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 99
+    },
+    "sites": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "pc",
+          "cloud",
+          "sim"
+        ]
+      }
+    },
+    "market": {
+      "enum": [
+        "clinical",
+        "b2b"
+      ]
+    },
+    "sender": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "title"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "default": ""
+        }
+      }
+    },
+    "mailbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "address",
+        "zoho_region"
+      ],
+      "properties": {
+        "address": {
+          "type": "string",
+          "pattern": "^[^\\s@<>(),;:\"']+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$"
+        },
+        "zoho_region": {
+          "enum": [
+            "com",
+            "eu",
+            "in",
+            "com.au",
+            "jp",
+            "ca",
+            "sa"
+          ]
+        },
+        "imap_host": {
+          "type": "string"
+        },
+        "imap_port": {
+          "type": "integer",
+          "default": 993
+        },
+        "smtp_host": {
+          "type": "string"
+        },
+        "smtp_port": {
+          "type": "integer",
+          "default": 465
+        }
+      }
+    },
+    "opt_out": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "text": {
+          "type": "string",
+          "minLength": 10,
+          "default": "If this isn't relevant, reply 'no' and I won't email again."
+        }
+      },
+      "default": {}
+    },
+    "icp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "description",
+        "countries"
+      ],
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 20
+        },
+        "countries": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(\\*|[^*]{2,})$"
+          }
+        }
+      }
+    },
+    "claims": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "lead_sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "path"
+            ],
+            "properties": {
+              "type": {
+                "const": "csv"
+              },
+              "path": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "categories",
+              "locations"
+            ],
+            "properties": {
+              "type": {
+                "const": "overture"
+              },
+              "categories": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "locations": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "ichgcp"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "sites"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "sending": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "daily_cap": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 50
+        },
+        "warmup_start": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "default": null
+        }
+      },
+      "default": {}
+    },
+    "business_hours": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "type": "string",
+          "pattern": "^\\d{2}:\\d{2}$",
+          "default": "09:00"
+        },
+        "end": {
+          "type": "string",
+          "pattern": "^\\d{2}:\\d{2}$",
+          "default": "17:00"
+        },
+        "weekend_sending": {
+          "type": "boolean",
+          "default": false
+        },
+        "extra_clocks": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "country",
+              "utc_offset",
+              "weekend"
+            ],
+            "properties": {
+              "country": {
+                "type": "string"
+              },
+              "utc_offset": {
+                "type": "string",
+                "pattern": "^UTC[+-]\\d{1,2}:\\d{2}$"
+              },
+              "weekend": {
+                "type": "string",
+                "pattern": "^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(-(Mon|Tue|Wed|Thu|Fri|Sat|Sun))?$"
+              }
+            }
+          }
+        }
+      },
+      "default": {}
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "auto_approve_email": {
+          "type": "boolean",
+          "default": true
+        },
+        "require_human_for": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "default": {}
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "enum": [
+            "local",
+            "api"
+          ],
+          "default": "local"
+        },
+        "api_model": {
+          "type": "string",
+          "default": "claude-haiku-5-5"
+        }
+      },
+      "default": {}
+    },
+    "gpu_gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "backlog_threshold": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 200
+        },
+        "backlog_max_age_days": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 3
+        },
+        "probe_timeout_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "default": 3
+        }
+      },
+      "default": {}
+    },
+    "workflows": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "published"
+      ],
+      "properties": {
+        "published": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9]+$"
+          }
+        }
+      }
+    },
+    "dashboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "niches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "default": {}
+    }
+  },
+  "allOf": [
+    {
+      "$comment": "Outcome 5 / D9: every client email carries the opt-out line, so a client cannot switch it off.",
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "client"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "opt_out": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "$comment": "Plan 4a: a real client runs only in the cloud. dry... tenants (docs/tenancy.md section 2) may run on pc/sim.",
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "client"
+          },
+          "id": {
+            "not": {
+              "pattern": "^dry"
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "sites": {
+            "items": {
+              "enum": [
+                "cloud"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}

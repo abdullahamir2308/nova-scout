@@ -1,0 +1,88 @@
+{
+  "$comment": "Example client tenant (market b2b). Copy to tenants/<id>/tenant.json -- that directory is ignored by git (public repo). See docs/tenancy.md section 5.",
+  "id": "acmeco",
+  "kind": "client",
+  "display_name": "Acme Co (example)",
+  "slot": 1,
+  "sites": [
+    "cloud"
+  ],
+  "market": "b2b",
+  "sender": {
+    "name": "Jane Doe",
+    "title": "Head of Partnerships, Acme Co",
+    "phone": ""
+  },
+  "mailbox": {
+    "address": "jane@acme-outreach.example",
+    "zoho_region": "eu"
+  },
+  "opt_out": {
+    "enabled": true,
+    "text": "If this isn't relevant, reply 'no' and I won't email again."
+  },
+  "icp": {
+    "description": "Independent logistics companies with 20-200 employees that run their own warehouse and still book deliveries by phone or email.",
+    "countries": [
+      "Germany",
+      "Netherlands",
+      "Poland"
+    ]
+  },
+  "claims": "claims.json",
+  "lead_sources": [
+    {
+      "type": "csv",
+      "path": "accounts.csv"
+    },
+    {
+      "type": "overture",
+      "categories": [
+        "logistics_service"
+      ],
+      "locations": [
+        "Germany"
+      ]
+    }
+  ],
+  "sending": {
+    "daily_cap": 50,
+    "warmup_start": null
+  },
+  "business_hours": {
+    "start": "09:00",
+    "end": "17:00",
+    "weekend_sending": false,
+    "extra_clocks": []
+  },
+  "approval": {
+    "auto_approve_email": true,
+    "require_human_for": []
+  },
+  "model": {
+    "source": "local",
+    "api_model": "claude-haiku-5-5"
+  },
+  "gpu_gate": {
+    "backlog_threshold": 200,
+    "backlog_max_age_days": 3,
+    "probe_timeout_s": 3
+  },
+  "workflows": {
+    "published": [
+      "enrichment01",
+      "scoring0001",
+      "contacts0001",
+      "send0001",
+      "followup0001",
+      "mailwatch0001",
+      "imaphealth0001",
+      "reply0001",
+      "sendreply0001",
+      "digest0001"
+    ]
+  },
+  "dashboard": {
+    "niches": []
+  }
+}

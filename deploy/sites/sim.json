@@ -1,0 +1,17 @@
+{
+  "$comment": "Site config (docs/tenancy.md section 7). Frozen keys; W1 owns this file after W0.",
+  "site": "sim",
+  "prefix": "scoutsim",
+  "port_offset": 10000,
+  "public": false,
+  "domain": null,
+  "ollama_base_url": "http://host.docker.internal:11434",
+  "wireguard": {
+    "server_ip": "10.77.0.1",
+    "pc_ip": "10.77.0.2",
+    "port": 51820
+  },
+  "peer_site": "pc",
+  "exists": true,
+  "smtp_sink": true
+}

@@ -1,0 +1,86 @@
+{
+  "$comment": "Client zero (docs/tenancy.md). Everything here is already public in NovaScout_MasterRef.md section 5 and the committed workflow JSON. Secrets and the operator address are in tenants/amitrix/secrets.env (ignored) or, until that exists, the root .env.",
+  "id": "amitrix",
+  "kind": "operator",
+  "display_name": "Amitrix Labs",
+  "slot": 0,
+  "sites": [
+    "pc",
+    "cloud"
+  ],
+  "market": "clinical",
+  "sender": {
+    "name": "Abdullah Amir",
+    "title": "Founder, Amitrix Labs",
+    "phone": "+923178485713"
+  },
+  "mailbox": {
+    "address": "abdullah@amitrixlabs.com",
+    "zoho_region": "com",
+    "imap_host": "imappro.zoho.com",
+    "imap_port": 993,
+    "smtp_host": "smtppro.zoho.com",
+    "smtp_port": 587
+  },
+  "opt_out": {
+    "enabled": false
+  },
+  "icp": {
+    "description": "Clinical research organisations (CROs) with 5-100 employees running active trials, a website and no existing chatbot; and independent clinical research sites and SMOs. Full definition: NovaScout_MasterRef.md section 12.",
+    "countries": [
+      "*"
+    ]
+  },
+  "claims": null,
+  "lead_sources": [
+    {
+      "type": "ichgcp"
+    },
+    {
+      "type": "sites"
+    }
+  ],
+  "sending": {
+    "daily_cap": 50,
+    "warmup_start": "2026-09-15"
+  },
+  "business_hours": {
+    "start": "09:00",
+    "end": "17:00",
+    "weekend_sending": true,
+    "extra_clocks": []
+  },
+  "approval": {
+    "auto_approve_email": true,
+    "require_human_for": []
+  },
+  "model": {
+    "source": "local"
+  },
+  "gpu_gate": {
+    "backlog_threshold": 200,
+    "backlog_max_age_days": 3,
+    "probe_timeout_s": 3
+  },
+  "workflows": {
+    "published": [
+      "contacts0001",
+      "digest0001",
+      "drafting0001",
+      "draftingSites01",
+      "enrichment01",
+      "followup0001",
+      "followupSites01",
+      "imaphealth0001",
+      "ingestionIchgcp01",
+      "mailwatch0001",
+      "reply0001",
+      "scoring0001",
+      "send0001",
+      "sendreply0001"
+    ]
+  },
+  "dashboard": {
+    "niches": []
+  }
+}
