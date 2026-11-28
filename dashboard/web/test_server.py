@@ -124,6 +124,23 @@ def sasl_script(good_signature=True, finish="ok"):
             kind, payload = recv_msg(sock)
             if not kind or kind == b"X":
                 return
+            if kind == b"P":                                            # extended protocol: P B D E S
+                sql = payload[1:payload.index(b"\0", 1)].decode()
+                msgs = [recv_msg(sock) for _ in range(4)]
+                assert [m[0] for m in msgs] == [b"B", b"D", b"E", b"S"], msgs
+                bind = msgs[0][1]
+                assert bind[:2] == b"\0\0"
+                (n,) = struct.unpack("!H", bind[4:6])
+                pos, params = 6, []
+                for _ in range(n):
+                    (ln,) = struct.unpack("!i", bind[pos:pos + 4])
+                    pos += 4
+                    params.append(None if ln < 0 else bind[pos:pos + ln].decode())
+                    pos += max(ln, 0)
+                seen.append(("bound", sql, params))
+                sock.sendall(frame(b"1") + frame(b"2") + row_description([("v", 25)]) + data_row([params[0]])
+                             + frame(b"C", b"SELECT 1\0") + frame(b"Z", b"I"))
+                continue
             sql = payload.rstrip(b"\0").decode()
             seen.append(("query", sql))
             if sql == "BAD":
@@ -166,6 +183,21 @@ class Login(unittest.TestCase):
         self.assertIsInstance(rows[0]["whole"], int)
         self.assertEqual(fake.seen[0][:2], ("sasl-initial", "SCRAM-SHA-256"))
         self.assertTrue(fake.seen[0][2].startswith("n,,n=,r="))
+
+    def test_bound_parameters_never_enter_the_sql_text(self):
+        fake = FakeServer(sasl_script())
+        conn = fake.connect()
+        evil = "x' OR '1'='1"
+        rows = conn.query("SELECT $1 AS v WHERE $2::int = 1 AND $3 IS NULL", [evil, 1, None])
+        conn.close()
+        fake.thread.join(5)
+        self.assertEqual(rows, [{"v": evil}])
+        bound = [s for s in fake.seen if s[0] == "bound"]
+        self.assertEqual(bound, [("bound", "SELECT $1 AS v WHERE $2::int = 1 AND $3 IS NULL", [evil, "1", None])])
+        self.assertFalse(any(evil in str(s[1]) for s in fake.seen if s[0] in ("query", "bound")))
+
+    def test_parameter_status_is_parsed(self):
+        self.assertEqual(pgmini._status(b"session_authorization\0t_drya_dash\0"), ("session_authorization", "t_drya_dash"))
 
     def test_an_error_response_is_raised_with_its_sqlstate(self):
         conn = FakeServer(sasl_script()).connect()
@@ -351,14 +383,16 @@ class BuildData(unittest.TestCase):
 # server: HTTP
 # ---------------------------------------------------------------------------------------------------------
 class Http(unittest.TestCase):
+    """Legacy mode (the root docker-compose.yml's service until the cutover): today's page, no login."""
+
     @classmethod
     def setUpClass(cls):
-        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), S.Handler)
+        cls.app = S.App(S.Config({"NOVASCOUT_DASHBOARD_DB_PASSWORD": "x"}))
+        cls.httpd = S.make_server(cls.app, ("127.0.0.1", 0))
         cls.port = cls.httpd.server_address[1]
         cls.host = "127.0.0.1:%d" % cls.port
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
-        cls.saved = (S.ALLOWED_HOSTS, S.fetch)
-        S.ALLOWED_HOSTS = {cls.host}
+        cls.app.cfg.allowed_hosts = {cls.host}
         cls.asked = []
 
         def fetch(requested):
@@ -368,12 +402,33 @@ class Http(unittest.TestCase):
             if requested == "down":
                 raise pgmini.PGError("password authentication failed for user nova_dashboard secret-detail")
             return {"selected": [requested]}
-        S.fetch = fetch
+        cls.app.fetch_legacy = fetch
 
     @classmethod
     def tearDownClass(cls):
         cls.httpd.shutdown()
-        S.ALLOWED_HOSTS, S.fetch = cls.saved
+        cls.httpd.server_close()
+
+    def test_legacy_mode_reads_novascout_as_the_reader(self):
+        seen = []
+
+        class Conn(FakeConn):
+            def close(self):
+                pass
+        app = S.App(S.Config({"NOVASCOUT_DASHBOARD_DB_PASSWORD": "x"}),
+                    connect=lambda h, p, u, pw, db: seen.append((u, db)) or Conn())
+        app.fetch_legacy("all")
+        self.assertEqual(seen, [("nova_dashboard", "novascout")])
+
+    def test_legacy_mode_refuses_a_public_name_or_tls(self):
+        for env in ({"SCOUT_DASHBOARD_ALLOWED_HOSTS": "app.amitrixlabs.com"}, {"SCOUT_DASHBOARD_TLS": "1"},
+                    {"SCOUT_DASHBOARD_TRUST_PROXY": "1"}):
+            with self.assertRaises(S.ConfigError, msg=env):
+                S.Config(env)
+
+    def test_legacy_mode_has_no_login(self):
+        self.assertEqual(self.call("/login")[0], 404)
+        self.assertEqual(self.call("/login", method="POST")[0], 405)
 
     def call(self, path, method="GET", host=None):
         req = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, path), method=method)
