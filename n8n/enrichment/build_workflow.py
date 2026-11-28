@@ -9,8 +9,20 @@ import os
 import re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "workflows", "enrichment.json")
-OUT = os.environ.get("ENRICHMENT_OUT", OUT)
+
+# --- tenancy (W2, docs/tenancy.md section 8b) ---------------------------------------------------------------
+# The tenant and site this build is for: SCOUT_TENANT / SCOUT_SITE, default amitrix on pc (n8n/workflows/,
+# byte-identical to before tenancy). For any other tenant nothing NOVASCOUT_* is read (rule T7) and the output
+# goes to SCOUT_BUILD_OUT.
+import sys  # noqa: E402
+sys.path.append(os.path.join(HERE, "..", ".."))
+from tenants import tenant as _tenant  # noqa: E402
+TENANT_ID, SITE, TENANT = _tenant.build_target()
+OUT = _tenant.build_out_file(TENANT_ID, SITE, "enrichment.json", os.environ.get("ENRICHMENT_OUT"))
+# The site's Ollama (docs/tenancy.md section 7): pc/sim http://host.docker.internal:11434, cloud the PC over
+# WireGuard.
+OLLAMA_URL = _tenant.ollama_base_url(SITE) + "/api/generate"
+# --- end tenancy ------------------------------------------------------------------------------------------
 
 
 def js(name):
@@ -33,8 +45,8 @@ PG_CRED = {"postgres": {"id": "novascoutPg01", "name": "Postgres - novascout"}}
 # leakage (medtech, pharma) are impossible by construction rather than by prompt
 # discipline. code_normalise.js needs its own copy (an n8n Code node cannot
 # import) and is checked against this one -- see _assert_areas_match_normaliser.
-MASTER_REF = os.environ.get(
-    "NOVASCOUT_MASTER_REF", os.path.join(HERE, "..", "..", "NovaScout_MasterRef.md")
+MASTER_REF = _tenant.legacy_env(
+    "NOVASCOUT_MASTER_REF", os.path.join(HERE, "..", "..", "NovaScout_MasterRef.md"), TENANT_ID
 )
 
 
@@ -306,7 +318,7 @@ nodes = [
     {
         "parameters": {
             "method": "POST",
-            "url": "http://host.docker.internal:11434/api/generate",
+            "url": OLLAMA_URL,
             "sendBody": True,
             "specifyBody": "json",
             "jsonBody": OLLAMA_BODY,

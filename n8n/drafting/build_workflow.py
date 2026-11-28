@@ -38,22 +38,33 @@ assert CTGOV_INTERVAL_MS >= 6000, "ClinicalTrials.gov: keep requests well under 
 import template_spec  # this directory; shared with n8n/sendtrack/build_workflow.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "workflows", "drafting.json")
-OUT = os.environ.get("DRAFTING_OUT", OUT)
 
-MASTER_REF = os.environ.get(
-    "NOVASCOUT_MASTER_REF", os.path.join(HERE, "..", "..", "NovaScout_MasterRef.md")
+# --- tenancy (W2, docs/tenancy.md section 8b) ---------------------------------------------------------------
+# The tenant and site this build is for: SCOUT_TENANT / SCOUT_SITE, default amitrix on pc (n8n/workflows/,
+# byte-identical to before tenancy). For any other tenant nothing NOVASCOUT_* or in the root .env is read
+# (rule T7), the output goes to SCOUT_BUILD_OUT, and every source text is personalised from amitrix's identity
+# (the one the templates and the Master Ref are written in) to this tenant's before any check runs.
+import sys  # noqa: E402
+sys.path.append(os.path.join(HERE, "..", ".."))
+from tenants import tenant as _tenant  # noqa: E402
+TENANT_ID, SITE, TENANT = _tenant.build_target()
+_LEGACY = _tenant.is_legacy(TENANT_ID)
+OUT = _tenant.build_out_file(TENANT_ID, SITE, "drafting.json", os.environ.get("DRAFTING_OUT"))
+
+MASTER_REF = _tenant.legacy_env(
+    "NOVASCOUT_MASTER_REF", os.path.join(HERE, "..", "..", "NovaScout_MasterRef.md"), TENANT_ID
 )
 
 
 def js(name):
     with io.open(os.path.join(HERE, name), encoding="utf-8") as fh:
-        return fh.read()
+        return _tenant.personalise(fh.read(), TENANT)
 
 
 def _doc():
     with io.open(MASTER_REF, encoding="utf-8") as fh:
-        return fh.read()
+        return _tenant.personalise(fh.read(), TENANT)
+# --- end tenancy ------------------------------------------------------------------------------------------
 
 
 PG_CRED = {"postgres": {"id": "novascoutPg01", "name": "Postgres - novascout"}}
@@ -71,7 +82,7 @@ PG_CRED = {"postgres": {"id": "novascoutPg01", "name": "Postgres - novascout"}}
 # signed every draft as the wrong person).
 # ---------------------------------------------------------------------------
 
-ENV_FILE = os.environ.get("NOVASCOUT_ENV_FILE", os.path.join(HERE, "..", "..", ".env"))
+ENV_FILE = _tenant.legacy_env("NOVASCOUT_ENV_FILE", os.path.join(HERE, "..", "..", ".env"), TENANT_ID)
 _BUILD_SETTINGS = ("NOVASCOUT_SENDER_NAME", "NOVASCOUT_SENDER_TITLE")
 
 
@@ -97,12 +108,15 @@ def _env_file_values(path, keys):
     return vals
 
 
-_FILE_SETTINGS = _env_file_values(ENV_FILE, _BUILD_SETTINGS)
+_FILE_SETTINGS = _env_file_values(ENV_FILE, _BUILD_SETTINGS) if _LEGACY else {}
 
 
 def _setting(key):
     """(value, where it came from). An empty environment variable does not
-    shadow a real value in .env."""
+    shadow a real value in .env. Any tenant but amitrix: its tenant.json only."""
+    if not _LEGACY:
+        v = _tenant.build_setting(TENANT, key)
+        return (v, os.path.join(TENANT["_dir"], "tenant.json")) if v else ("", None)
     v = os.environ.get(key, "").strip()
     if v:
         return v, "environment"

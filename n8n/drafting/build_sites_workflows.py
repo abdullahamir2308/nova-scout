@@ -28,18 +28,29 @@ import re
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WF_DIR = os.path.join(HERE, "..", "workflows")
-DRAFTING = os.path.join(WF_DIR, "drafting.json")
-FOLLOWUPS = os.path.join(WF_DIR, "follow-ups.json")
-OUT_DRAFT = os.environ.get("DRAFTING_SITES_OUT", os.path.join(WF_DIR, "drafting-sites.json"))
-OUT_FU = os.environ.get("FOLLOWUPS_SITES_OUT", os.path.join(WF_DIR, "follow-ups-sites.json"))
+
+# --- tenancy (W2, docs/tenancy.md section 8b) ---------------------------------------------------------------
+# The tenant and site this build is for: SCOUT_TENANT / SCOUT_SITE, default amitrix on pc (n8n/workflows/,
+# byte-identical to before tenancy). For any other tenant nothing NOVASCOUT_* is read (rule T7) and the output
+# goes to SCOUT_BUILD_OUT.
+import sys  # noqa: E402
+sys.path.append(os.path.join(HERE, "..", ".."))
+from tenants import tenant as _tenant  # noqa: E402
+TENANT_ID, SITE, TENANT = _tenant.build_target()
+# Derived from this target's own drafting.json / follow-ups.json (its SCOUT_BUILD_OUT), and every source text is
+# personalised from amitrix's identity to this tenant's, as the drafting and sendtrack builds do.
+DRAFTING = _tenant.build_input(TENANT_ID, SITE, "drafting.json")
+FOLLOWUPS = _tenant.build_input(TENANT_ID, SITE, "follow-ups.json")
+OUT_DRAFT = _tenant.build_out_file(TENANT_ID, SITE, "drafting-sites.json", os.environ.get("DRAFTING_SITES_OUT"))
+OUT_FU = _tenant.build_out_file(TENANT_ID, SITE, "follow-ups-sites.json", os.environ.get("FOLLOWUPS_SITES_OUT"))
+# --- end tenancy ------------------------------------------------------------------------------------------
 
 MARK = "// Node body"
 
 
 def read(path):
     with io.open(path, encoding="utf-8") as fh:
-        return fh.read()
+        return _tenant.personalise(fh.read(), TENANT)  # tenancy (W2): identity of a non-amitrix tenant
 
 
 def node(wf, name):
@@ -105,7 +116,8 @@ for js, what in ((FIRST_JS, "Build Site First Touch"), (FU_JS, "Build Site Follo
 
 # No CRO wording can reach a site email: the site sources never name the CRO
 # pitch, intro or sign-off title.
-for banned in ("AI agents for CRO websites", "I'm the Founder of Amitrix Labs", "Founder, Amitrix Labs"):
+for banned in [_tenant.personalise(_b, TENANT) for _b in  # tenancy (W2): the same wording, this tenant's identity
+               ("AI agents for CRO websites", "I'm the Founder of Amitrix Labs", "Founder, Amitrix Labs")]:
     assert banned not in SITE_SRC and banned not in SITE_FU_SRC, "site source carries CRO wording %r" % banned
 
 # ---------------------------------------------------------------------------

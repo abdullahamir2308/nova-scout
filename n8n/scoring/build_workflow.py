@@ -31,11 +31,23 @@ CTGOV_USER_AGENT = "NovaScoutBot/1.0 (+https://github.com/abdullahamir2308/nova-
 assert CTGOV_INTERVAL_MS >= 6000, "ClinicalTrials.gov: keep requests well under 50 a minute"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "workflows", "scoring.json")
-OUT = os.environ.get("SCORING_OUT", OUT)
 
-MASTER_REF = os.environ.get(
-    "NOVASCOUT_MASTER_REF", os.path.join(HERE, "..", "..", "NovaScout_MasterRef.md")
+# --- tenancy (W2, docs/tenancy.md section 8b) ---------------------------------------------------------------
+# The tenant and site this build is for: SCOUT_TENANT / SCOUT_SITE, default amitrix on pc (n8n/workflows/,
+# byte-identical to before tenancy). For any other tenant nothing NOVASCOUT_* is read (rule T7) and the output
+# goes to SCOUT_BUILD_OUT.
+import sys  # noqa: E402
+sys.path.append(os.path.join(HERE, "..", ".."))
+from tenants import tenant as _tenant  # noqa: E402
+TENANT_ID, SITE, TENANT = _tenant.build_target()
+OUT = _tenant.build_out_file(TENANT_ID, SITE, "scoring.json", os.environ.get("SCORING_OUT"))
+# The site's Ollama (docs/tenancy.md section 7): pc/sim http://host.docker.internal:11434, cloud the PC over
+# WireGuard.
+OLLAMA_URL = _tenant.ollama_base_url(SITE) + "/api/generate"
+# --- end tenancy ------------------------------------------------------------------------------------------
+
+MASTER_REF = _tenant.legacy_env(
+    "NOVASCOUT_MASTER_REF", os.path.join(HERE, "..", "..", "NovaScout_MasterRef.md"), TENANT_ID
 )
 
 
@@ -674,7 +686,7 @@ nodes = [
     {
         "parameters": {
             "method": "POST",
-            "url": "http://host.docker.internal:11434/api/generate",
+            "url": OLLAMA_URL,
             "sendBody": True,
             "specifyBody": "json",
             "jsonBody": OLLAMA_BODY,
