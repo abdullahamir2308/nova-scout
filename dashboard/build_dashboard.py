@@ -17,7 +17,14 @@ Refuses to build when:
     Workflow 6's brake sentence -- the same parse as n8n/sendtrack/build_workflow.py's load_brake), the A/B
     sample per arm (Section 9, "Dashboard"), the warm-up table (Section 5), the sender's zone
     (docker-compose's GENERIC_TIMEZONE);
-  * the migration's arm expression is not the Daily Digest's.
+  * the migration's arm expression is not the Daily Digest's;
+  * (the multi-tenant dashboard, docs/tenancy.md section 8d) a control-database statement of web/server.py
+    touches anything but dashboard_users / site_lock (read) and dashboard_sessions / login_attempts (read,
+    write), carries a string literal or formatting hole instead of $n parameters, or is sent without them;
+    the server reads tenant data other than through auth.dash_names() (db_<id> as t_<id>_dash); web/auth.py's
+    tenant-id rule or names differ from tenants/tenant.py's; control migration 010 grants scout_dash_auth more
+    than that; deploy/caddy/sites/app.caddy serves another name than deploy/sites/cloud.json's domain or
+    proxies anything but the dashboard; a `dashboard` service under deploy/ is not contained like the root one.
 """
 import io
 import json
@@ -518,12 +525,194 @@ def page_sql():
     return module.all_sql()
 
 
+# ---------------------------------------------------------------------------------------------------------
+# The multi-tenant dashboard (tenants mode of web/server.py; docs/tenancy.md section 8d)
+# ---------------------------------------------------------------------------------------------------------
+CONTROL_MIGRATION = os.path.join(ROOT, "postgres", "control", "010_dashboard_auth.sql")
+CADDY_SITE = os.path.join(ROOT, "deploy", "caddy", "sites", "app.caddy")
+CLOUD_SITE = os.path.join(ROOT, "deploy", "sites", "cloud.json")
+TENANT_LOADER = os.path.join(ROOT, "tenants", "tenant.py")
+AUTH = os.path.join(HERE, "web", "auth.py")
+
+# What the dashboard's control role may do, table by table (migration 010's grants say the same).
+CONTROL_READ = {"dashboard_users", "site_lock"}
+CONTROL_WRITE = {"dashboard_sessions": {"INSERT", "UPDATE", "DELETE"}, "login_attempts": {"INSERT", "DELETE"}}
+CONTROL_GRANTS = {"dashboard_users": {"SELECT"}, "site_lock": {"SELECT"},
+                  "dashboard_sessions": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+                  "login_attempts": {"SELECT", "INSERT", "DELETE"}}
+
+
+def _load_web(name, path):
+    web = os.path.dirname(PAGE_SERVER)
+    if web not in sys.path:
+        sys.path.insert(0, web)
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def control_sql():
+    """Every statement the server can send to the control database."""
+    return _load_web("nova_dashboard_server_c", PAGE_SERVER).control_sql()
+
+
+def check_control_sql(sqls):
+    """One plain statement each; it touches only the four control tables; it writes only sessions and login
+    attempts; a request's values can only be $n parameters (no quoting, no formatting holes)."""
+    allowed = CONTROL_READ | set(CONTROL_WRITE)
+    for sql in sqls:
+        verb = re.match(r"\s*(SELECT|INSERT|UPDATE|DELETE)\b", sql)
+        if not verb:
+            raise AssertionError("a control statement is not SELECT/INSERT/UPDATE/DELETE: %r" % sql[:80])
+        if ";" in sql or re.search(r"%[sdr(]|\{\w*\}|\$NICHES|--|/\*", sql):
+            raise AssertionError("a control statement carries a formatting hole, a comment or a second statement: %r"
+                                 % sql[:80])
+        literals = re.findall(r"'([^']*)'", sql)
+        if [x for x in literals if x not in ("-infinity", "2 days")]:
+            raise AssertionError("a control statement carries a string literal (values go as $n): %r" % sql[:80])
+        rels = re.findall(r"\b(?:FROM|JOIN|UPDATE|INTO)\s+([A-Za-z_][\w.]*)", sql)
+        if not rels:
+            raise AssertionError("a control statement reads no table: %r" % sql[:80])
+        for rel in rels:
+            if rel not in allowed:
+                raise AssertionError("a control statement touches %r -- only %s" % (rel, ", ".join(sorted(allowed))))
+        if verb.group(1) != "SELECT":
+            target = re.match(r"\s*(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(\w+)", sql).group(1)
+            if verb.group(1) not in CONTROL_WRITE.get(target, set()):
+                raise AssertionError("the dashboard may not %s %s" % (verb.group(1), target))
+
+
+def check_server_source(server):
+    """Every control statement is sent with bound parameters; tenant data is read only through
+    auth.dash_names(); the server never names a tenant from the request."""
+    runs = re.findall(r"self\._run\(([^,]+),", server)
+    if not runs or any(not re.fullmatch(r"C_[A-Z_]+", r.strip()) for r in runs):
+        raise AssertionError("PgControl._run must be given only the C_* statements: %r" % runs)
+    if "database, role = auth.dash_names(tenant_id)" not in server:
+        raise AssertionError("fetch_tenant() must take the database and role from auth.dash_names()")
+    if len(re.findall(r"self\.connect\(", server)) != 2:
+        raise AssertionError("web/server.py opens a tenant connection somewhere other than fetch_tenant/fetch_legacy")
+    reads = re.findall(r"""(?:query|headers|form)(?:\.get\(|\[)["']tenant""", server)
+    if reads != ['form["tenant'] or 'self.app.switch(sess, form["tenant"])' not in server:
+        raise AssertionError("web/server.py reads a tenant from the request other than the operator's selector "
+                             "form (%r)" % reads)
+    if "self.tenant = session_tenant if self.operator else user_tenant" not in server:
+        raise AssertionError("a client session's tenant must be its user row's")
+
+
+def check_names(auth_src, loader_src):
+    """The dashboard's copy of the tenant-id rule and of the database/role names is tenants/tenant.py's."""
+    def grab(src, what, pattern):
+        m = re.search(pattern, src, re.S)
+        if not m:
+            raise AssertionError("%s not found" % what)
+        return m.group(1)
+    for what, pattern in (("ID_RE", r'ID_RE = re\.compile\((r"[^"]+")\)'),
+                          ("RESERVED", r"RESERVED = frozenset\(\[(.*?)\]\)")):
+        a, b = grab(auth_src, "web/auth.py " + what, pattern), grab(loader_src, "tenants/tenant.py " + what, pattern)
+        if sorted(re.findall(r'"([^"]+)"', a)) != sorted(re.findall(r'"([^"]+)"', b)) or (what == "ID_RE" and a != b):
+            raise AssertionError("web/auth.py's %s is not tenants/tenant.py's" % what)
+    if '"data": "db_" + tenant_id' not in loader_src or '"dash": "t_%s_dash" % tenant_id' not in loader_src:
+        raise AssertionError("tenants/tenant.py db_names() changed: update web/auth.py dash_names() with it")
+    if 'return "db_" + tenant_id, "t_%s_dash" % tenant_id' not in auth_src:
+        raise AssertionError("web/auth.py dash_names() is not db_<id> / t_<id>_dash (docs/tenancy.md section 7)")
+
+
+def check_control_migration(sql):
+    """Migration 010 grants scout_dash_auth exactly CONTROL_GRANTS and nothing else; no password in it."""
+    if re.search(r"(?i)\bPASSWORD\s+'", sql):
+        raise AssertionError("010 holds a password")
+    granted = {}
+    for privs, tables in re.findall(r"^GRANT ([A-Z, ]+) ON (?!DATABASE|SCHEMA|FUNCTION)([\w, ]+) TO scout_dash_auth;",
+                                    sql, re.M):
+        for t in tables.split(","):
+            granted.setdefault(t.strip(), set()).update(p.strip() for p in privs.split(","))
+    if granted != CONTROL_GRANTS:
+        raise AssertionError("010 grants scout_dash_auth %r, expected %r" % (granted, CONTROL_GRANTS))
+    for line in re.findall(r"^GRANT .* TO scout_dash_auth;", sql, re.M):
+        if re.search(r"\bALL\b|SUPERUSER|CREATE|TRUNCATE|REFERENCES|TRIGGER", line):
+            raise AssertionError("010 grants too much: %s" % line)
+    if "dashboard_session_tenant_guard" not in sql or "owner_tenant IS NOT NULL AND NEW.tenant_id IS DISTINCT FROM" not in sql:
+        raise AssertionError("010 no longer refuses a client session on another tenant")
+
+
+def check_caddy(caddy, cloud):
+    """The app site block: the cloud site's domain, proxied to the dashboard service on its own port, the
+    client's address set by Caddy (not passed through from the request)."""
+    domain = cloud.get("domain")
+    if not re.search(r"^%s \{$" % re.escape(domain or "<none>"), caddy, re.M):
+        raise AssertionError("deploy/caddy/sites/app.caddy must serve exactly %s (deploy/sites/cloud.json)" % domain)
+    port = re.search(r"^PORT = (\d+)$", read(PAGE_SERVER), re.M).group(1)
+    if not re.search(r"^\s+reverse_proxy dashboard:%s \{$" % port, caddy, re.M):
+        raise AssertionError("app.caddy must reverse_proxy to dashboard:%s" % port)
+    if not re.search(r"^\s+header_up X-Forwarded-For \{remote_host\}$", caddy, re.M):
+        raise AssertionError("app.caddy must set X-Forwarded-For to the client's address itself")
+    if re.search(r"(?m)^\s*(?:file_server|php_fastcgi|basicauth|basic_auth)\b", caddy):
+        raise AssertionError("app.caddy serves only the dashboard")
+    if re.search(r"(?m)^\s+reverse_proxy (?!dashboard:)", caddy):
+        raise AssertionError("app.caddy proxies to something other than the dashboard (n8n and NocoDB are never public)")
+
+
+TENANT_SERVICE_ENV = {"SCOUT_DASHBOARD_MODE", "SCOUT_SITE", "SCOUT_DASHBOARD_TLS", "SCOUT_DASHBOARD_TRUST_PROXY",
+                      "SCOUT_DASHBOARD_ALLOWED_HOSTS", "SCOUT_DASH_SECRETS_FILE", "SCOUT_DASH_AUTH_PASSWORD",
+                      "SCOUT_DASHBOARD_SESSION_KEY", "SCOUT_DASHBOARD_DB_HOST", "SCOUT_DASHBOARD_DB_PORT",
+                      "PYTHONDONTWRITEBYTECODE"}
+
+
+def check_tenant_service(svc, python_image):
+    """A tenants-mode `dashboard` service (W1's base compose): the sidecars' pinned image, read-only, nobody,
+    127.0.0.1 only, and no environment beyond the dashboard's own (dash passwords: TENANT_<ID>_DB_DASH_PASSWORD)."""
+    image = re.search(r"^    image: (\S+)\s*$", svc, re.M)
+    if not image or image.group(1) != python_image:
+        raise AssertionError("the tenants dashboard service must use the pinned python image %s" % python_image)
+    for needed in ("read_only: true", 'user: "65534:65534"', "mem_limit:", "SCOUT_DASHBOARD_MODE: tenants"):
+        if needed not in svc:
+            raise AssertionError("the tenants dashboard service must carry %s" % needed)
+    if not re.search(r"/opt/novascout/dashboard:ro\b", svc):
+        raise AssertionError("the tenants dashboard service must mount dashboard/web read-only")
+    for port in re.findall(r"^\s+- \"?([^\"\n]+?)\"?\s*$", svc.split("ports:", 1)[1], re.M) if "ports:" in svc else []:
+        if not port.startswith("127.0.0.1:"):
+            raise AssertionError("the tenants dashboard service publishes %s beyond 127.0.0.1" % port)
+    env = re.search(r"^    environment:\n((?:      \S.*\n)+)", svc, re.M)
+    for name in set(re.findall(r"^      (\w+):", env.group(1), re.M)) if env else set():
+        if name not in TENANT_SERVICE_ENV and not re.fullmatch(r"TENANT_[A-Z][A-Z0-9]{2,19}_DB_DASH_PASSWORD", name):
+            raise AssertionError("the tenants dashboard service may not be given %s" % name)
+
+
+def check_deploy_services(compose_root=ROOT):
+    """Every compose file under deploy/ that defines a `dashboard` service passes check_tenant_service()."""
+    python_image = re.search(r"^    image: (python:\S+)\s*$", read(COMPOSE), re.M).group(1)
+    found = 0
+    for dirpath, _, files in os.walk(os.path.join(compose_root, "deploy")):
+        for f in files:
+            if f.endswith((".yml", ".yaml")):
+                text = read(os.path.join(dirpath, f))
+                m = re.search(r"^  dashboard:\n(.*?)(?=^  \S|^\S|\Z)", text, re.S | re.M)
+                if m:
+                    check_tenant_service(m.group(1), python_image)
+                    found += 1
+    return found
+
+
+def check_tenancy():
+    server = read(PAGE_SERVER)
+    check_control_sql(control_sql())
+    check_server_source(server)
+    check_names(read(AUTH), read(TENANT_LOADER))
+    check_control_migration(read(CONTROL_MIGRATION))
+    check_caddy(read(CADDY_SITE), json.loads(read(CLOUD_SITE)))
+    check_deploy_services()
+
+
 def build():
     doc, sql = read(MASTER_REF), read(MIGRATION)
     consts = check_sources(doc, sql, read(COMPOSE), read(SENDTRACK_BUILD))
     dash = dashboard(consts)
     check_reads(dash, migration_views(sql))
     check_sql_reads(page_sql(), migration_views(sql))
+    check_tenancy()
     return dash, consts
 
 

@@ -298,6 +298,114 @@ class Page(unittest.TestCase):
                 P.build()
 
 
+class Tenancy(unittest.TestCase):
+    """The multi-tenant dashboard's guards (docs/tenancy.md section 8d), each broken once."""
+    SERVER = B.read(B.PAGE_SERVER)
+    AUTH = B.read(B.AUTH)
+    LOADER = B.read(B.TENANT_LOADER)
+    CONTROL = B.read(B.CONTROL_MIGRATION)
+    CADDY = B.read(B.CADDY_SITE)
+    CLOUD = __import__("json").loads(B.read(B.CLOUD_SITE))
+
+    def test_clean_sources_pass(self):
+        B.check_tenancy()
+        B.check_control_sql(B.control_sql())
+        self.assertGreaterEqual(len(B.control_sql()), 8)
+
+    def test_control_statements(self):
+        for bad in ("SELECT * FROM leads", "SELECT password_hash FROM dashboard_users WHERE email = '%s'",
+                    "SELECT * FROM dashboard_users WHERE email = 'x@y'", "UPDATE dashboard_users SET disabled = false",
+                    "DELETE FROM dashboard_users WHERE id = $1", "INSERT INTO dashboard_users (email) VALUES ($1)",
+                    "UPDATE site_lock SET state = 'active'", "UPDATE login_attempts SET ok = true",
+                    "SELECT 1", "SELECT * FROM dashboard_sessions; DROP TABLE x", "SELECT * FROM site_lock -- x",
+                    "SELECT * FROM dashboard_sessions WHERE token_hash = {h}", "TRUNCATE dashboard_sessions",
+                    "SELECT * FROM dashboard_sessions s JOIN pg_authid a ON true",
+                    "SELECT * FROM metrics.funnel", "INSERT INTO site_lock VALUES ($1)"):
+            with self.assertRaises(AssertionError, msg=bad):
+                B.check_control_sql([bad])
+
+    def test_the_build_checks_the_control_statements(self):
+        with mock.patch.object(B, "control_sql", lambda: ["UPDATE dashboard_users SET tenant_id = $1"]):
+            with self.assertRaises(AssertionError):
+                B.build()
+
+    def test_server_source(self):
+        B.check_server_source(self.SERVER)
+        for old, new in (("rows = self._run(C_FIND_USER, [email])", "rows = self._run(\"SELECT 1 FROM dashboard_users\", [])"),
+                         ("database, role = auth.dash_names(tenant_id)", "database, role = 'db_' + tenant_id, 'x'"),
+                         ("self.tenant = session_tenant if self.operator else user_tenant",
+                          "self.tenant = session_tenant"),
+                         ("data = self.app.fetch_tenant(sess.tenant,",
+                          'data = self.app.fetch_tenant(query.get("tenant", [sess.tenant])[0],'),
+                         ("data = self.app.fetch_tenant(sess.tenant,",
+                          'data = self.app.fetch_tenant(self.headers.get("X-Tenant") or sess.tenant,'),
+                         ("    def site_state(self):\n", "    def other(self):\n        self.connect(1, 2, 3, 4, 5)\n\n    def site_state(self):\n")):
+            with self.assertRaises(AssertionError, msg=old):
+                B.check_server_source(once(self.SERVER, old, new))
+
+    def test_names_equal_the_loaders(self):
+        B.check_names(self.AUTH, self.LOADER)
+        for src, old, new in (("auth", r'ID_RE = re.compile(r"^[a-z][a-z0-9]{2,19}$")', r'ID_RE = re.compile(r"^[a-z][a-z0-9_]{2,19}$")'),
+                              ("auth", '"site",\n])', '"site", "drya",\n])'),
+                              ("auth", 'return "db_" + tenant_id, "t_%s_dash" % tenant_id', 'return "db_" + tenant_id, "nova_dashboard"'),
+                              ("loader", '"dash": "t_%s_dash" % tenant_id', '"dash": "d_%s" % tenant_id')):
+            a, l_ = (once(self.AUTH, old, new), self.LOADER) if src == "auth" else (self.AUTH, once(self.LOADER, old, new))
+            with self.assertRaises(AssertionError, msg=old):
+                B.check_names(a, l_)
+
+    def test_control_migration_grants(self):
+        B.check_control_migration(self.CONTROL)
+        for old, new in (("GRANT SELECT ON dashboard_users TO scout_dash_auth;",
+                          "GRANT SELECT, UPDATE ON dashboard_users TO scout_dash_auth;"),
+                         ("GRANT SELECT ON site_lock TO scout_dash_auth;", "GRANT SELECT, UPDATE ON site_lock TO scout_dash_auth;"),
+                         ("GRANT SELECT, INSERT, DELETE ON login_attempts TO scout_dash_auth;",
+                          "GRANT ALL ON login_attempts TO scout_dash_auth;"),
+                         ("GRANT SELECT ON site_lock TO scout_dash_auth;", ""),
+                         ("ALTER ROLE scout_dash_auth SET statement_timeout = '5s';",
+                          "ALTER ROLE scout_dash_auth PASSWORD 'hunter2';"),
+                         ("IF owner_tenant IS NOT NULL AND NEW.tenant_id IS DISTINCT FROM owner_tenant THEN",
+                          "IF false THEN")):
+            with self.assertRaises(AssertionError, msg=old):
+                B.check_control_migration(once(self.CONTROL, old, new))
+        with self.assertRaises(AssertionError):
+            B.check_control_migration(self.CONTROL + "\nGRANT SELECT ON dashboard_secrets TO scout_dash_auth;\n")
+
+    def test_caddy_site(self):
+        B.check_caddy(self.CADDY, self.CLOUD)
+        for old, new in (("app.amitrixlabs.com {", "*.amitrixlabs.com {"), ("reverse_proxy dashboard:3001 {", "reverse_proxy dashboard:3002 {"),
+                         ("\t\theader_up X-Forwarded-For {remote_host}\n", ""),
+                         ("\treverse_proxy dashboard:3001 {", "\treverse_proxy n8n:5678\n\treverse_proxy dashboard:3001 {"),
+                         ("\tencode gzip\n", "\tencode gzip\n\tfile_server\n")):
+            with self.assertRaises(AssertionError, msg=old):
+                B.check_caddy(once(self.CADDY, old, new), self.CLOUD)
+        with self.assertRaises(AssertionError):
+            B.check_caddy(self.CADDY, dict(self.CLOUD, domain="other.example.com"))
+
+    SERVICE = ("    image: %s\n    read_only: true\n    user: \"65534:65534\"\n    mem_limit: 128m\n"
+               "    environment:\n      SCOUT_DASHBOARD_MODE: tenants\n      SCOUT_SITE: cloud\n"
+               "      TENANT_DRYA_DB_DASH_PASSWORD: ${TENANT_DRYA_DB_DASH_PASSWORD}\n"
+               "    volumes:\n      - ../dashboard/web:/opt/novascout/dashboard:ro\n"
+               "    ports:\n      - \"127.0.0.1:3001:3001\"\n")
+
+    def test_a_tenants_dashboard_service_under_deploy(self):
+        image = re.search(r"^    image: (python:\S+)\s*$", COMPOSE, re.M).group(1)
+        svc = self.SERVICE % image
+        B.check_tenant_service(svc, image)
+        for old, new in (("read_only: true", "read_only: false"), ('"127.0.0.1:3001:3001"', '"3001:3001"'),
+                         ("      SCOUT_SITE: cloud\n", "      SCOUT_SITE: cloud\n      POSTGRES_PASSWORD: x\n"),
+                         ("      SCOUT_SITE: cloud\n", "      SCOUT_SITE: cloud\n      TENANT_DRYA_MAILBOX_PASSWORD: x\n"),
+                         ("      SCOUT_SITE: cloud\n", "      SCOUT_SITE: cloud\n      SCOUT_CONTROL_DB_PASSWORD: x\n"),
+                         (":/opt/novascout/dashboard:ro", ":/opt/novascout/dashboard"), (image, "python:latest")):
+            with self.assertRaises(AssertionError, msg=old):
+                B.check_tenant_service(once(svc, old, new), image)
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "deploy", "compose"))
+            with io.open(os.path.join(d, "deploy", "compose", "base.yml"), "w", encoding="utf-8") as fh:
+                fh.write("services:\n  dashboard:\n" + svc.replace("read_only: true", "read_only: false"))
+            with self.assertRaises(AssertionError):
+                B.check_deploy_services(d)
+
+
 class Wiring(unittest.TestCase):
     def test_reply_outcome_values_are_the_docs(self):
         doc = re.search(r"reply_outcome \(([^)]+)\)", DOC).group(1).split("|")
