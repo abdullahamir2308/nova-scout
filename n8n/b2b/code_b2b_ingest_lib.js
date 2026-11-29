@@ -80,7 +80,7 @@ function normDomain(v) {
   s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').replace(/^\/\//, '');
   s = s.replace(/^[^/@]*@/, '');
   s = s.split(/[/?#\s]/)[0];
-  s = s.replace(/:\d*$/, '').replace(/\.+$/, '').replace(/^www\d?\./, '');
+  s = s.replace(/\.+$/, '').replace(/:\d*$/, '').replace(/\.+$/, '').replace(/^www\d?\./, '');
   return s;
 }
 
@@ -231,7 +231,8 @@ function scrubRaw(rec) {
 
 // `records` are the parsed CSV rows (objects keyed by the file's own headers), in file order.
 function prepareCsv(records, cfg) {
-  const headers = records.length ? Object.keys(records[0]) : [];
+  const headers = [];
+  records.forEach(function (r) { Object.keys(r).forEach(function (k) { if (headers.indexOf(k) === -1) headers.push(k); }); });
   const col = csvColumns(headers);
   const seen = {};
   const staged = records.map(function (rec, i) {
