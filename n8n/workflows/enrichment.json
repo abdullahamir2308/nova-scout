@@ -34,6 +34,85 @@
     },
     {
       "parameters": {
+        "operation": "executeQuery",
+        "query": "-- GPU Gate Settings (n8n/gpu_gate/gate.py): the tenant's gate settings (docs/tenancy.md section 5),\n-- written by the settings sync. One row ALWAYS -- a Postgres node with no rows would end the\n-- execution silently -- with '' for a missing key; GPU Gate Probe applies the defaults.\nSELECT coalesce((SELECT value FROM settings WHERE key = 'gpu_probe_timeout_s'), '') AS probe_timeout_s,\n       coalesce((SELECT value FROM settings WHERE key = 'model_source'), '')        AS model_source;",
+        "options": {}
+      },
+      "name": "GPU Gate Settings",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        -620,
+        -290
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "novascoutPg01",
+          "name": "Postgres - novascout"
+        }
+      },
+      "notes": "W4 GPU gate (n8n/gpu_gate). The gate's settings, one row always; missing keys fall back to tenants/schema.json's defaults in the probe (timeout 3 s, model_source local)."
+    },
+    {
+      "parameters": {
+        "jsCode": "// GPU Gate Probe -- n8n Code node (Run Once for All Items).\n//\n// n8n/gpu_gate/gate.py splices this in front of every batch that needs the GPU\n// (Enrichment, Scoring) and into the GPU nudge (docs/CLOUD_PLAN.md section 5).\n// Before a batch is read it asks Ollama GET /api/version -- the cheapest call\n// Ollama has, which loads no model -- and gives it settings.gpu_probe_timeout_s\n// (default 3) to answer. If it does not, the batch is skipped: the leads stay\n// queued, the execution ends successfully, and nothing retries in a loop. The\n// next scheduled run simply asks again.\n//\n// Input: one item from \"GPU Gate Settings\" (or the nudge's Load Backlog) with\n// `probe_timeout_s` and `model_source` as the settings table holds them ('' when\n// the row is missing). Output: one item, `gpu_route` = 'ollama' | 'api' | 'skip'.\n//\n// The model-API fallback (settings.model_source = 'api', docs/tenancy.md\n// section 5) is wired but OFF: no workflow is built with the API branch\n// (GATE.api_branch false), so 'api' skips the batch and says why -- it never\n// makes a paid call and never silently falls back to the GPU either.\n// n8n/gpu_gate/README.md says exactly what the branch would call.\n\n// Baked by gate.py: { stage, ollama: { scheme, host, port }, default_timeout_s, max_timeout_s, api_branch }.\n// The Ollama address is the site config's ollama_base_url (deploy/sites/<site>.json).\nconst GATE = {\"api_branch\": false, \"default_timeout_s\": 3, \"max_timeout_s\": 30, \"ollama\": {\"host\": \"host.docker.internal\", \"port\": 11434, \"scheme\": \"http\"}, \"stage\": \"enrichment\"};\n\nfunction dStr(v) {\n  return v === null || v === undefined ? '' : String(v).trim();\n}\n\n// A settings value as a whole number in [lo, hi], else the default. A typo in\n// the settings table must not turn the gate into a 0-second (always closed) or\n// a 10-minute (batch-stalling) probe.\nfunction settingInt(v, dflt, lo, hi) {\n  const s = dStr(v);\n  if (!/^\\d+$/.test(s)) return dflt;\n  const n = Number(s);\n  return n >= lo && n <= hi ? n : dflt;\n}\n\nfunction probeUrl(g) {\n  const o = (g || GATE).ollama;\n  return o.scheme + '://' + o.host + ':' + o.port + '/api/version';\n}\n\n// Pure: what the gate decides from the settings row and the probe's result\n// (null when no probe ran).\nfunction decide(settings, probe, g) {\n  const gate = g || GATE;\n  const timeoutS = settingInt(settings && settings.probe_timeout_s, gate.default_timeout_s, 1, gate.max_timeout_s);\n  const source = dStr(settings && settings.model_source) === 'api' ? 'api' : 'local';\n  const out = {\n    stage: gate.stage,\n    model_source: source,\n    probe_url: probeUrl(gate),\n    timeout_s: timeoutS,\n    gpu_ok: !!(probe && probe.ok),\n    ollama_version: probe && probe.ok ? probe.version : null,\n    probe_ms: probe ? probe.ms : null,\n  };\n  if (source === 'api') {\n    if (gate.api_branch) {\n      out.gpu_route = 'api';\n      out.reason = 'settings.model_source = api: this batch uses the hosted model API';\n    } else {\n      out.gpu_route = 'skip';\n      out.reason = 'settings.model_source = api, but this workflow was built without the model-API branch '\n        + '(off by default; n8n/gpu_gate/README.md) -- batch skipped, leads stay queued';\n    }\n    return out;\n  }\n  if (probe && probe.ok) {\n    out.gpu_route = 'ollama';\n    out.reason = 'Ollama ' + probe.version + ' answered in ' + probe.ms + ' ms';\n  } else {\n    out.gpu_route = 'skip';\n    out.reason = 'Ollama did not answer ' + out.probe_url + ' within ' + timeoutS + ' s ('\n      + dStr(probe && probe.error).slice(0, 160) + ') -- batch skipped, leads stay queued';\n  }\n  return out;\n}\n\n// One GET, no retry. A thrown error, a non-2xx answer, or an answer that is not\n// Ollama's ({version: \"...\"}) all count as \"not there\".\nasync function probeOllama(helpers, url, timeoutMs) {\n  const t0 = Date.now();\n  const call = helpers.httpRequest({ method: 'GET', url: url, timeout: timeoutMs, json: true });\n  // Belt and braces: the request's own timeout covers connect and read, but a\n  // tunnel that silently drops packets must never hold a batch longer than this.\n  const guard = typeof setTimeout === 'function'\n    ? new Promise(function (_, reject) { setTimeout(function () { reject(new Error('probe timeout')); }, timeoutMs + 500); })\n    : null;\n  try {\n    const r = await (guard ? Promise.race([call, guard]) : call);\n    const body = typeof r === 'string' ? JSON.parse(r) : r;\n    const v = body && typeof body.version === 'string' ? body.version : null;\n    if (!v) return { ok: false, ms: Date.now() - t0, error: 'answered, but not with an Ollama version' };\n    return { ok: true, ms: Date.now() - t0, version: v };\n  } catch (e) {\n    return { ok: false, ms: Date.now() - t0, error: (e && (e.code || e.message)) || String(e) };\n  } finally {\n    if (call && typeof call.catch === 'function') call.catch(function () {});\n  }\n}\n\n// ---------------------------------------------------------------------------\n// Node body (Run Once for All Items)\n// ---------------------------------------------------------------------------\n\nconst settings = $input.first().json;\nconst pre = decide(settings, null);\nlet probe = null;\nif (pre.model_source === 'local') {\n  probe = await probeOllama(this.helpers, pre.probe_url, pre.timeout_s * 1000);\n}\nconst result = decide(settings, probe);\nresult.checked_at = new Date().toISOString();\nreturn [{ json: result }];\n"
+      },
+      "name": "GPU Gate Probe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -400,
+        -290
+      ],
+      "notes": "GET http://host.docker.internal:11434/api/version (loads no model) within settings.gpu_probe_timeout_s. One try, no retry: a PC that is off is not an error, it is the normal state in cloud mode."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "gpuok",
+              "leftValue": "={{ $json.gpu_route === 'ollama' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "GPU Available?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -180,
+        -290
+      ],
+      "notes": "True: the batch runs exactly as before. False: the batch is skipped; the leads stay queued."
+    },
+    {
+      "parameters": {},
+      "name": "GPU Offline: Batch Skipped",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        40,
+        -130
+      ],
+      "notes": "The execution ends here, successfully, having read nothing from the queue. The probe's `reason` says why (Ollama unreachable / timed out, or model_source=api in a build without the API branch). The Daily Digest counts what is waiting; the GPU nudge asks for the PC."
+    },
+    {
+      "parameters": {
         "assignments": {
           "assignments": [
             {
@@ -257,7 +336,7 @@
       "main": [
         [
           {
-            "node": "Config",
+            "node": "GPU Gate Settings",
             "type": "main",
             "index": 0
           }
@@ -268,7 +347,7 @@
       "main": [
         [
           {
-            "node": "Config",
+            "node": "GPU Gate Settings",
             "type": "main",
             "index": 0
           }
@@ -364,6 +443,46 @@
         [
           {
             "node": "Write Enrichment & Advance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GPU Gate Settings": {
+      "main": [
+        [
+          {
+            "node": "GPU Gate Probe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GPU Gate Probe": {
+      "main": [
+        [
+          {
+            "node": "GPU Available?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GPU Available?": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GPU Offline: Batch Skipped",
             "type": "main",
             "index": 0
           }

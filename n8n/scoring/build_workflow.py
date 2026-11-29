@@ -31,6 +31,15 @@ CTGOV_USER_AGENT = "NovaScoutBot/1.0 (+https://github.com/abdullahamir2308/nova-
 assert CTGOV_INTERVAL_MS >= 6000, "ClinicalTrials.gov: keep requests well under 50 a minute"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# --- W4 GPU gate (n8n/gpu_gate/gate.py; docs/CLOUD_PLAN.md section 5) -------------------------------------
+import sys  # noqa: E402
+# Next to this stage, or -- for test_drift_guards.py, which builds a copy of this directory in a temp dir --
+# under the directory the build was started from.
+sys.path.insert(0, next(d for d in (os.path.join(HERE, "..", "gpu_gate"), os.path.join(os.getcwd(), "..", "gpu_gate"),
+                                    os.path.join(os.getcwd(), "n8n", "gpu_gate"))
+                        if os.path.isfile(os.path.join(d, "gate.py"))))
+import gate as gpu_gate  # noqa: E402
+# --- end W4 -------------------------------------------------------------------------------------------------
 OUT = os.path.join(HERE, "..", "workflows", "scoring.json")
 OUT = os.environ.get("SCORING_OUT", OUT)
 
@@ -674,7 +683,7 @@ nodes = [
     {
         "parameters": {
             "method": "POST",
-            "url": "http://host.docker.internal:11434/api/generate",
+            "url": gpu_gate.ollama_endpoint("/api/generate"),  # W4: the site config's ollama_base_url
             "sendBody": True,
             "specifyBody": "json",
             "jsonBody": OLLAMA_BODY,
@@ -788,6 +797,13 @@ connections = {
     "Ollama Rationale": {"main": [[{"node": "Attach Rationale", "type": "main", "index": 0}]]},
     "Attach Rationale": {"main": [[{"node": "Write Score & Advance", "type": "main", "index": 0}]]},
 }
+
+# --- W4 GPU gate: before the batch is read, Ollama must answer GET /api/version within
+# settings.gpu_probe_timeout_s (default 3 s). If it does not, the batch is skipped: no lead leaves 'enriched',
+# the execution ends successfully, nothing retries (docs/CLOUD_PLAN.md section 5). Note the change for Scoring:
+# until now an Ollama outage only cost the rationale's prose (Attach Rationale's fallback); now the batch waits.
+gpu_gate.splice(nodes, connections, before="Config", stage="scoring", pg_cred=PG_CRED)
+# --- end W4 -------------------------------------------------------------------------------------------------
 
 workflow = {
     "id": "scoring0001",

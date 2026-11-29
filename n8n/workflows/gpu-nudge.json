@@ -1,0 +1,369 @@
+{
+  "id": "gpunudge01",
+  "name": "GPU Nudge",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "name": "Every 30 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -880,
+        40
+      ],
+      "notes": "Every 30 minutes, at most one email a day. Not one daily tick: n8n's day/hour schedules gate on the clock value of the last run and skip ticks on a host that sleeps (Follow-Ups, 2026-10-02)."
+    },
+    {
+      "parameters": {},
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -880,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "nowoverride",
+              "name": "now_override",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -660,
+        130
+      ],
+      "notes": "now_override must stay empty (tests only)."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Load Backlog (gpunudge01): the leads waiting for the GPU -- the same query as the Daily Digest's\n-- \"waiting for the GPU\" line (n8n/gpu_gate/gate.py) -- the limits, and today's nudge if any. One row always.\n-- $1 now_override ('' in the shipped workflow). The day is the operator's (Asia/Karachi).\nWITH clk AS (\n  SELECT coalesce(nullif($1, '')::timestamptz, now()) AS now\n),\nb AS (\n  SELECT count(*) FILTER (WHERE l.status = 'ingested')::int                    AS to_enrich,\n         count(*) FILTER (WHERE l.status = 'enriched' AND e.lead_id IS NOT NULL)::int AS to_score,\n         count(*) FILTER (WHERE l.status = 'ingested'\n                             OR (l.status = 'enriched' AND e.lead_id IS NOT NULL))::int AS waiting,\n         min(CASE WHEN l.status = 'ingested' THEN l.created_at\n                  WHEN e.lead_id IS NOT NULL THEN e.enriched_at END)              AS oldest_since\n    FROM leads l\n    LEFT JOIN enrichments e ON e.lead_id = l.id\n   WHERE l.status IN ('ingested', 'enriched')\n)\nSELECT (clk.now AT TIME ZONE 'Asia/Karachi')::date::text                                                     AS nudge_day,\n       b.waiting, b.to_enrich, b.to_score, b.oldest_since,\n       round((extract(epoch FROM clk.now - b.oldest_since) / 86400.0)::numeric, 2)::float8 AS oldest_age_days,\n       (CASE WHEN (SELECT value FROM settings WHERE key = 'gpu_backlog_threshold') ~ '^[0-9]{1,7}$' AND (SELECT value FROM settings WHERE key = 'gpu_backlog_threshold')::int BETWEEN 1 AND 1000000 THEN (SELECT value FROM settings WHERE key = 'gpu_backlog_threshold')::int ELSE 200 END) AS threshold,\n       (CASE WHEN (SELECT value FROM settings WHERE key = 'gpu_backlog_max_age_days') ~ '^[0-9]{1,7}$' AND (SELECT value FROM settings WHERE key = 'gpu_backlog_max_age_days')::int BETWEEN 1 AND 1000000 THEN (SELECT value FROM settings WHERE key = 'gpu_backlog_max_age_days')::int ELSE 3 END) AS max_age_days,\n       coalesce((SELECT value FROM settings WHERE key = 'gpu_probe_timeout_s'), '') AS probe_timeout_s,\n       coalesce((SELECT value FROM settings WHERE key = 'model_source'), '')        AS model_source,\n       (SELECT value FROM settings WHERE key = 'operator_email')                    AS operator_email,\n       (SELECT value FROM settings WHERE key = 'site_state')                        AS site_state,\n       EXISTS (SELECT 1 FROM gpu_nudge_log g WHERE g.nudge_day = (clk.now AT TIME ZONE 'Asia/Karachi')::date)            AS already_nudged\n  FROM clk, b;",
+        "options": {
+          "queryReplacement": "={{ [$json.now_override] }}"
+        }
+      },
+      "name": "Load Backlog",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        -440,
+        130
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "novascoutPg01",
+          "name": "Postgres - novascout"
+        }
+      },
+      "notes": "Leads waiting for the GPU (Enrichment's and Scoring's queues), the limits from settings with tenants/schema.json's defaults (200 leads, 3 days), and whether today's nudge was already claimed."
+    },
+    {
+      "parameters": {
+        "jsCode": "// GPU Gate Probe -- n8n Code node (Run Once for All Items).\n//\n// n8n/gpu_gate/gate.py splices this in front of every batch that needs the GPU\n// (Enrichment, Scoring) and into the GPU nudge (docs/CLOUD_PLAN.md section 5).\n// Before a batch is read it asks Ollama GET /api/version -- the cheapest call\n// Ollama has, which loads no model -- and gives it settings.gpu_probe_timeout_s\n// (default 3) to answer. If it does not, the batch is skipped: the leads stay\n// queued, the execution ends successfully, and nothing retries in a loop. The\n// next scheduled run simply asks again.\n//\n// Input: one item from \"GPU Gate Settings\" (or the nudge's Load Backlog) with\n// `probe_timeout_s` and `model_source` as the settings table holds them ('' when\n// the row is missing). Output: one item, `gpu_route` = 'ollama' | 'api' | 'skip'.\n//\n// The model-API fallback (settings.model_source = 'api', docs/tenancy.md\n// section 5) is wired but OFF: no workflow is built with the API branch\n// (GATE.api_branch false), so 'api' skips the batch and says why -- it never\n// makes a paid call and never silently falls back to the GPU either.\n// n8n/gpu_gate/README.md says exactly what the branch would call.\n\n// Baked by gate.py: { stage, ollama: { scheme, host, port }, default_timeout_s, max_timeout_s, api_branch }.\n// The Ollama address is the site config's ollama_base_url (deploy/sites/<site>.json).\nconst GATE = {\"api_branch\": false, \"default_timeout_s\": 3, \"max_timeout_s\": 30, \"ollama\": {\"host\": \"host.docker.internal\", \"port\": 11434, \"scheme\": \"http\"}, \"stage\": \"nudge\"};\n\nfunction dStr(v) {\n  return v === null || v === undefined ? '' : String(v).trim();\n}\n\n// A settings value as a whole number in [lo, hi], else the default. A typo in\n// the settings table must not turn the gate into a 0-second (always closed) or\n// a 10-minute (batch-stalling) probe.\nfunction settingInt(v, dflt, lo, hi) {\n  const s = dStr(v);\n  if (!/^\\d+$/.test(s)) return dflt;\n  const n = Number(s);\n  return n >= lo && n <= hi ? n : dflt;\n}\n\nfunction probeUrl(g) {\n  const o = (g || GATE).ollama;\n  return o.scheme + '://' + o.host + ':' + o.port + '/api/version';\n}\n\n// Pure: what the gate decides from the settings row and the probe's result\n// (null when no probe ran).\nfunction decide(settings, probe, g) {\n  const gate = g || GATE;\n  const timeoutS = settingInt(settings && settings.probe_timeout_s, gate.default_timeout_s, 1, gate.max_timeout_s);\n  const source = dStr(settings && settings.model_source) === 'api' ? 'api' : 'local';\n  const out = {\n    stage: gate.stage,\n    model_source: source,\n    probe_url: probeUrl(gate),\n    timeout_s: timeoutS,\n    gpu_ok: !!(probe && probe.ok),\n    ollama_version: probe && probe.ok ? probe.version : null,\n    probe_ms: probe ? probe.ms : null,\n  };\n  if (source === 'api') {\n    if (gate.api_branch) {\n      out.gpu_route = 'api';\n      out.reason = 'settings.model_source = api: this batch uses the hosted model API';\n    } else {\n      out.gpu_route = 'skip';\n      out.reason = 'settings.model_source = api, but this workflow was built without the model-API branch '\n        + '(off by default; n8n/gpu_gate/README.md) -- batch skipped, leads stay queued';\n    }\n    return out;\n  }\n  if (probe && probe.ok) {\n    out.gpu_route = 'ollama';\n    out.reason = 'Ollama ' + probe.version + ' answered in ' + probe.ms + ' ms';\n  } else {\n    out.gpu_route = 'skip';\n    out.reason = 'Ollama did not answer ' + out.probe_url + ' within ' + timeoutS + ' s ('\n      + dStr(probe && probe.error).slice(0, 160) + ') -- batch skipped, leads stay queued';\n  }\n  return out;\n}\n\n// One GET, no retry. A thrown error, a non-2xx answer, or an answer that is not\n// Ollama's ({version: \"...\"}) all count as \"not there\".\nasync function probeOllama(helpers, url, timeoutMs) {\n  const t0 = Date.now();\n  const call = helpers.httpRequest({ method: 'GET', url: url, timeout: timeoutMs, json: true });\n  // Belt and braces: the request's own timeout covers connect and read, but a\n  // tunnel that silently drops packets must never hold a batch longer than this.\n  const guard = typeof setTimeout === 'function'\n    ? new Promise(function (_, reject) { setTimeout(function () { reject(new Error('probe timeout')); }, timeoutMs + 500); })\n    : null;\n  try {\n    const r = await (guard ? Promise.race([call, guard]) : call);\n    const body = typeof r === 'string' ? JSON.parse(r) : r;\n    const v = body && typeof body.version === 'string' ? body.version : null;\n    if (!v) return { ok: false, ms: Date.now() - t0, error: 'answered, but not with an Ollama version' };\n    return { ok: true, ms: Date.now() - t0, version: v };\n  } catch (e) {\n    return { ok: false, ms: Date.now() - t0, error: (e && (e.code || e.message)) || String(e) };\n  } finally {\n    if (call && typeof call.catch === 'function') call.catch(function () {});\n  }\n}\n\n// ---------------------------------------------------------------------------\n// Node body (Run Once for All Items)\n// ---------------------------------------------------------------------------\n\nconst settings = $input.first().json;\nconst pre = decide(settings, null);\nlet probe = null;\nif (pre.model_source === 'local') {\n  probe = await probeOllama(this.helpers, pre.probe_url, pre.timeout_s * 1000);\n}\nconst result = decide(settings, probe);\nresult.checked_at = new Date().toISOString();\nreturn [{ json: result }];\n"
+      },
+      "name": "GPU Gate Probe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -220,
+        130
+      ],
+      "notes": "The GPU gate's own probe (n8n/gpu_gate/code_probe.js): no nudge while Ollama answers."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Decide Nudge -- n8n Code node (Run Once for All Items), workflow gpunudge01.\n//\n// docs/CLOUD_PLAN.md section 5: \"Nudge, not a schedule.\" When the leads waiting\n// for the GPU pass settings.gpu_backlog_threshold (default 200) or the oldest has\n// waited more than settings.gpu_backlog_max_age_days (default 3), send the\n// operator one email: \"Turn the PC on for a while\". At most one per day.\n//\n// This node only PROPOSES. The once-a-day rule is enforced by Claim Nudge, a\n// single INSERT ... ON CONFLICT DO NOTHING on gpu_nudge_log's primary key\n// (migration 045) that re-derives every condition from the database before the\n// email node can run -- two overlapping ticks, or this node being wrong, cannot\n// produce a second email the same day.\n//\n// One more condition than the plan states, because the email would otherwise be\n// false: no nudge while the GPU answers the probe (the PC is already on; its\n// Enrichment and Scoring runs are draining the queue), and none while\n// settings.model_source = 'api' (the PC would not help).\n\nconst SENDER_ZONE = \"Asia/Karachi\";\nconst SENDER_OFFSET_MIN = 300;\n\nfunction dStr(v) {\n  return v === null || v === undefined ? '' : String(v).trim();\n}\n\nfunction local(iso) {\n  const t = new Date(iso);\n  if (isNaN(t.getTime())) return '?';\n  const s = new Date(t.getTime() + SENDER_OFFSET_MIN * 60000).toISOString();\n  return s.slice(0, 10) + ' ' + s.slice(11, 16) + ' ' + (SENDER_ZONE === 'Asia/Karachi' ? 'PKT' : SENDER_ZONE);\n}\n\n// row: Load Backlog's one row. probe: GPU Gate Probe's output.\nfunction decideNudge(row, probe) {\n  const waiting = Number(row.waiting) || 0;\n  const threshold = Number(row.threshold);\n  const maxAge = Number(row.max_age_days);\n  const age = row.oldest_age_days === null || row.oldest_age_days === undefined ? 0 : Number(row.oldest_age_days);\n  const over = waiting > threshold;\n  const old = waiting > 0 && age > maxAge;\n  const notifyTo = dStr(row.operator_email);\n\n  let reason = null;\n  if (!notifyTo) reason = 'no-operator-address';\n  else if (dStr(row.site_state) !== 'active') reason = 'site-not-active';\n  else if (row.already_nudged === true) reason = 'already-nudged-today';\n  else if (!over && !old) reason = 'backlog-within-limits';\n  else if (probe && probe.model_source === 'api') reason = 'model-source-api';\n  else if (probe && probe.gpu_route === 'ollama') reason = 'gpu-answering';\n\n  const why = [];\n  if (over) why.push(waiting + ' waiting is more than the threshold of ' + threshold + ' (settings.gpu_backlog_threshold)');\n  if (old) why.push('the oldest has waited ' + age.toFixed(1) + ' days, more than ' + maxAge +\n    ' (settings.gpu_backlog_max_age_days)');\n\n  const subject = '[Nova Scout] Turn the PC on for a while: ' + waiting + ' lead' + (waiting === 1 ? '' : 's') +\n    ' waiting for the GPU';\n  const lines = [\n    'Turn the PC on for a while.',\n    '',\n    waiting + ' lead' + (waiting === 1 ? ' is' : 's are') + ' waiting for the GPU (' + (Number(row.to_enrich) || 0) +\n      ' to enrich, ' + (Number(row.to_score) || 0) + ' to score)' +\n      (row.oldest_since ? '; the oldest has waited since ' + local(row.oldest_since) + '.' : '.'),\n    'Enrichment and Scoring run on the PC\\'s Ollama over the WireGuard tunnel, and the last check could not',\n    'reach it: ' + dStr(probe && probe.reason) + '.',\n    'Nothing is lost -- the leads stay queued, and the first run after the PC is back picks them up.',\n    '',\n    'Why this email: ' + (why.join('; and ') || '-') + '.',\n    '',\n    'What to do: switch the PC on, check the WireGuard tunnel is Active and Ollama is running (tray icon),',\n    'and leave it on until the digest\\'s \"waiting for the GPU\" line is back near zero (pc/README.md).',\n    '',\n    '-- Nova Scout (GPU nudge, gpunudge01). At most one of these a day.',\n  ];\n\n  return {\n    send: reason === null,\n    reason: reason || 'due',\n    notify_to: notifyTo,\n    subject: subject,\n    text: lines.join('\\n'),\n  };\n}\n\n// ---------------------------------------------------------------------------\n// Node body (Run Once for All Items)\n// ---------------------------------------------------------------------------\n\nconst row = $('Load Backlog').first().json;\nconst probe = $input.first().json;\nreturn [{ json: decideNudge(row, probe) }];\n"
+      },
+      "name": "Decide Nudge",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        130
+      ],
+      "notes": "Proposes only; Claim Nudge decides. `reason` says why not (within limits, GPU answering, already nudged today, not the active site, no operator address)."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "send",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Nudge?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        220,
+        130
+      ],
+      "notes": "False ends the tick."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Claim Nudge (gpunudge01): THE at-most-once (migration 045). Re-derives every condition from the\n-- database -- the backlog over its limit, an operator address, site_state = 'active' (missing refuses) -- and\n-- inserts today's row; ON CONFLICT DO NOTHING on the primary key (the operator's day) makes a second claim the\n-- same day a no-op however it is reached. Send Nudge runs only when `claimed`. One row always.\n-- $1 now_override ('' in the shipped workflow).\nWITH clk AS (\n  SELECT coalesce(nullif($1, '')::timestamptz, now()) AS now\n),\nb AS (\n  SELECT count(*) FILTER (WHERE l.status = 'ingested')::int                    AS to_enrich,\n         count(*) FILTER (WHERE l.status = 'enriched' AND e.lead_id IS NOT NULL)::int AS to_score,\n         count(*) FILTER (WHERE l.status = 'ingested'\n                             OR (l.status = 'enriched' AND e.lead_id IS NOT NULL))::int AS waiting,\n         min(CASE WHEN l.status = 'ingested' THEN l.created_at\n                  WHEN e.lead_id IS NOT NULL THEN e.enriched_at END)              AS oldest_since\n    FROM leads l\n    LEFT JOIN enrichments e ON e.lead_id = l.id\n   WHERE l.status IN ('ingested', 'enriched')\n),\nc AS (\n  SELECT (CASE WHEN (SELECT value FROM settings WHERE key = 'gpu_backlog_threshold') ~ '^[0-9]{1,7}$' AND (SELECT value FROM settings WHERE key = 'gpu_backlog_threshold')::int BETWEEN 1 AND 1000000 THEN (SELECT value FROM settings WHERE key = 'gpu_backlog_threshold')::int ELSE 200 END) AS threshold,\n         (CASE WHEN (SELECT value FROM settings WHERE key = 'gpu_backlog_max_age_days') ~ '^[0-9]{1,7}$' AND (SELECT value FROM settings WHERE key = 'gpu_backlog_max_age_days')::int BETWEEN 1 AND 1000000 THEN (SELECT value FROM settings WHERE key = 'gpu_backlog_max_age_days')::int ELSE 3 END) AS max_age_days,\n         coalesce((SELECT value FROM settings WHERE key = 'operator_email'), '') AS notify_to,\n         (SELECT value FROM settings WHERE key = 'site_state')                 AS site_state\n),\nw AS (\n  SELECT (clk.now AT TIME ZONE 'Asia/Karachi')::date AS day, b.waiting, b.to_enrich, b.to_score, b.oldest_since,\n         c.threshold, c.max_age_days, c.notify_to, c.site_state,\n         b.waiting > c.threshold AS over,\n         (b.oldest_since IS NOT NULL AND clk.now - b.oldest_since > make_interval(days => c.max_age_days)) AS old\n    FROM clk, b, c\n),\nins AS (\n  INSERT INTO gpu_nudge_log (nudge_day, waiting, to_enrich, to_score, oldest_since, threshold, max_age_days,\n                             why, notify_to)\n  SELECT w.day, w.waiting, w.to_enrich, w.to_score, w.oldest_since, w.threshold, w.max_age_days,\n         CASE WHEN w.over AND w.old THEN 'backlog+age' WHEN w.over THEN 'backlog' ELSE 'age' END, w.notify_to\n    FROM w\n   WHERE w.site_state = 'active' AND w.notify_to <> '' AND w.waiting > 0 AND (w.over OR w.old)\n  ON CONFLICT (nudge_day) DO NOTHING\n  RETURNING nudge_day\n)\nSELECT (SELECT count(*) FROM ins) = 1        AS claimed,\n       (SELECT nudge_day::text FROM ins)     AS nudge_day,\n       (SELECT w.day::text FROM w)           AS day;",
+        "options": {
+          "queryReplacement": "={{ [$('Config').first().json.now_override] }}"
+        }
+      },
+      "name": "Claim Nudge",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        440,
+        40
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "novascoutPg01",
+          "name": "Postgres - novascout"
+        }
+      },
+      "notes": "THE at-most-once: today's gpu_nudge_log row, inserted before the email, ON CONFLICT DO NOTHING."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "claimed",
+              "leftValue": "={{ $json.claimed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Claimed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        40
+      ],
+      "notes": "False: another tick (or an earlier run today) already claimed it -- no email."
+    },
+    {
+      "parameters": {
+        "fromEmail": "\"Abdullah Amir\" <abdullah@amitrixlabs.com>",
+        "toEmail": "={{ $('Decide Nudge').first().json.notify_to }}",
+        "subject": "={{ $('Decide Nudge').first().json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $('Decide Nudge').first().json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Send Nudge",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        880,
+        -40
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "novascoutSmtp01",
+          "name": "SMTP - outreach mailbox"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "To the operator's own address only (settings.operator_email), so it uses no warm-up slot. Plain text, no attribution footer (emailSend 2.1 appends one unless told not to)."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Record Nudge (gpunudge01): what became of the email just claimed. Written once (migration 045's\n-- trigger refuses a second outcome); a failed send is recorded, not retried today.\n-- $1 the claimed day; $2 Send Nudge's output (nodemailer's info, or {error} -- the node continues on error)\nWITH p AS (\n  SELECT $1::date AS day, $2::jsonb AS r\n),\nok AS (\n  SELECT p.day, (p.r->>'error' IS NULL AND jsonb_typeof(p.r->'accepted') = 'array'\n                 AND jsonb_array_length(p.r->'accepted') > 0) AS sent, p.r\n    FROM p\n)\nUPDATE gpu_nudge_log g\n   SET sent_at    = CASE WHEN ok.sent THEN now() END,\n       send_error = CASE WHEN ok.sent THEN NULL\n                         ELSE left(coalesce(ok.r->>'error', 'SMTP accepted no recipient'), 500) END\n  FROM ok\n WHERE g.nudge_day = ok.day AND g.sent_at IS NULL AND g.send_error IS NULL\nRETURNING g.nudge_day::text AS nudge_day, g.sent_at IS NOT NULL AS sent, g.send_error;",
+        "options": {
+          "queryReplacement": "={{ [$('Claim Nudge').first().json.nudge_day, JSON.stringify($json)] }}"
+        }
+      },
+      "name": "Record Nudge",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        1100,
+        -40
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "novascoutPg01",
+          "name": "Postgres - novascout"
+        }
+      },
+      "notes": "Sent or failed, recorded once. A failed nudge is not retried today."
+    }
+  ],
+  "connections": {
+    "Every 30 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Load Backlog",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Backlog": {
+      "main": [
+        [
+          {
+            "node": "GPU Gate Probe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GPU Gate Probe": {
+      "main": [
+        [
+          {
+            "node": "Decide Nudge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide Nudge": {
+      "main": [
+        [
+          {
+            "node": "Nudge?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nudge?": {
+      "main": [
+        [
+          {
+            "node": "Claim Nudge",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Claim Nudge": {
+      "main": [
+        [
+          {
+            "node": "Claimed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claimed?": {
+      "main": [
+        [
+          {
+            "node": "Send Nudge",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Send Nudge": {
+      "main": [
+        [
+          {
+            "node": "Record Nudge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

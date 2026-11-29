@@ -2392,6 +2392,19 @@ SELECT up.healthy                AS healthy,
   FROM up, p, v;""")
 
 
+# --- W4: the digest's "N leads waiting for the GPU" line (docs/CLOUD_PLAN.md section 5). The backlog query is
+# n8n/gpu_gate/gate.py's, the one the GPU nudge uses, so the line and the nudge count the same leads. ---------
+sys.path.insert(0, next(d for d in (os.path.join(HERE, "..", "gpu_gate"), os.path.join(os.getcwd(), "..", "gpu_gate"),
+                                    os.path.join(os.getcwd(), "n8n", "gpu_gate"))
+                        if os.path.isfile(os.path.join(d, "gate.py"))))
+import gate as gpu_gate  # noqa: E402
+GPU_BACKLOG_COLUMN = ("       -- W4: leads the GPU-gated stages (Enrichment, Scoring) would process (n8n/gpu_gate/gate.py).\n"
+                      # indented: final_select_aliases() finds the statement's last line-initial SELECT
+                      "       (SELECT row_to_json(b) FROM (\n"
+                      + "\n".join("          " + ln for ln in gpu_gate.BACKLOG_SQL.splitlines()) + "\n       ) b)"
+                      "                                                       AS gpu_backlog,\n")
+# --- end W4 -------------------------------------------------------------------------------------------------
+
 DIGEST_LOAD_SQL = with_iso("""-- Load Digest: everything the operator's daily digest says, in one snapshot
 -- (migration 014). Read-only.
 --
@@ -2498,7 +2511,7 @@ SELECT win.day::text                                                     AS dige
        CASE WHEN NOT EXISTS (SELECT 1 FROM digest_log g WHERE g.digest_day = win.day)
              AND win.hour >= $2::int
             THEN reply_approval_withdraw_holds() ELSE 0 END             AS codes_withdrawn,
-       $3::int                                                           AS held_cap,
+__GPU_BACKLOG__       $3::int                                                           AS held_cap,
        -- Every template email sent so far, by niche and A/B arm (migration 025;
        -- the arm is in the variant: template/<A|B>/... or follow-up-N/template/<A|B>):
        -- what the operator reads the A/B test off.
@@ -2517,7 +2530,7 @@ SELECT win.day::text                                                     AS dige
              AND d.variant ~ '(^|/)template/[AB]'
            GROUP BY 1, 2) x)
                                                                          AS niche_totals
-  FROM win;""".replace("__ZONE__", SENDER_ZONE))
+  FROM win;""".replace("__ZONE__", SENDER_ZONE).replace("__GPU_BACKLOG__", GPU_BACKLOG_COLUMN))  # W4
 
 DIGEST_RECORD_SQL = """-- Record Digest: the digest is recorded only once SMTP accepted it, so one that
 -- failed goes out on the next tick. One row per operator day; a repeat is a no-op.
