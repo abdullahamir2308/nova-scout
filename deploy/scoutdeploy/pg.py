@@ -149,7 +149,7 @@ class Pg(object):
 
     def table_counts(self, db):
         """{schema.table: exact row count} of every ordinary table but the system schemas."""
-        sql = ("SELECT format('SELECT %%L, count(*) FROM %%I.%%I', n.nspname || '.' || c.relname, n.nspname, "
+        sql = ("SELECT format('SELECT %L, count(*) FROM %I.%I', n.nspname || '.' || c.relname, n.nspname, "
                "c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN "
                "('r','p') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE "
                "'pg_toast%' ORDER BY 1;")

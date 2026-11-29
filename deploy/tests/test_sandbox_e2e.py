@@ -253,6 +253,12 @@ def main():
         assert backup.backup("pc") is None     # standby: nothing to back up
         ok("6b daily backup runs on the active site only: sim -> %s, pc (standby) skipped"
            % os.path.basename(bsim))
+        common.wait_for(lambda: trigger_runs(pb, since=t_switch) > 0, 150, interval=5,
+                        what="a send0001 trigger run on sim after the switch")
+        runs_b, runs_a = trigger_runs(pb, since=t_switch), trigger_runs(pa, since=t_switch)
+        assert runs_a == 0, runs_a
+        ok("6b' the triggers followed the lock: since switch_to_cloud send0001 ran %d time(s) on sim (mode=trigger) "
+           "and 0 times on pc" % runs_b)
 
         os.environ["W1T_RECONCILE_EXIT"] = "1"
         try:
@@ -307,9 +313,6 @@ def main():
         ok("6g watcher: %d samples over the switches, 0 with both locks active, 0 with sending workflows "
            "published on both; (pc, sim) states seen: %s; %d lock-history rows"
            % (len(samples), states_seen, len(hist)))
-        runs_pc_after = trigger_runs(pa, since=t_switch)
-        ok("6h triggers followed the lock: send0001 trigger runs on pc since switch_to_cloud = %d (it was active "
-           "again from switch_to_pc on)" % runs_pc_after)
 
         # ---------------------------------------------------------------- 7. remove
         try:

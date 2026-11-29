@@ -431,6 +431,7 @@ def take_over_pc(force=False, source_dir=None, by="take_over_pc"):
     if cl is not None:
         try:
             control.set_lock(Pg(cloud), "standby", epoch=epoch, peer="pc", by=by, note="PC took over")
+            enforce(cloud, "standby")
         except Exception as e:  # noqa: BLE001
             log("  could not mark %s standby: %s" % (cloud, e))
     return {"restored": moved, "backup": src, "taken_at": manifest["taken_at"], "lock": lk}
