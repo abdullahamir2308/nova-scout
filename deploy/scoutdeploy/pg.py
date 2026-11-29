@@ -9,7 +9,7 @@ import json
 import re
 
 from . import sites
-from .common import DeployError, log
+from .common import DeployError, clean_env, log
 
 IDENT = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
@@ -147,13 +147,14 @@ class Pg(object):
             return True
         return False
 
+    COUNT_SQL = ("SELECT format('SELECT %L, count(*) FROM %I.%I', n.nspname || '.' || c.relname, n.nspname, "
+                 "c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN "
+                 "('r','p') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE "
+                 "'pg_toast%' ORDER BY 1;")
+
     def table_counts(self, db):
         """{schema.table: exact row count} of every ordinary table but the system schemas."""
-        sql = ("SELECT format('SELECT %L, count(*) FROM %I.%I', n.nspname || '.' || c.relname, n.nspname, "
-               "c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN "
-               "('r','p') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE "
-               "'pg_toast%' ORDER BY 1;")
-        stmts = [r[0] for r in self.rows(sql, db=db)]
+        stmts = [r[0] for r in self.rows(self.COUNT_SQL, db=db)]
         if not stmts:
             return {}
         out = {}
@@ -162,10 +163,58 @@ class Pg(object):
         return out
 
     # -------------------------------------------------------------------------------------------------
-    def dump(self, db, path):
+    def dump_with_counts(self, db, path):
+        """pg_dump -Fc of `db` AND the exact row count of every table, both of ONE snapshot. A live n8n keeps
+        writing executions while a dump runs (imaphealth0001 stays published even mid-switch), so counts taken
+        before or after the dump need not match it; here one psql session holds a REPEATABLE READ transaction,
+        exports its snapshot, counts inside it, and pg_dump --snapshot dumps exactly that snapshot.
+        Returns (bytes, {schema.table: count})."""
+        import subprocess
+        args = ["docker", "exec", "-i", self.container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-At", "-F",
+                "\t", "-U", self.superuser, "-d", db]
+        p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             env=clean_env(docker_host=sites.docker_host(self.site)), encoding="utf-8",
+                             errors="replace", bufsize=1)
+        seq = [0]
+
+        def ask(sql):
+            seq[0] += 1
+            marker = "__scout_snapshot_end_%d__" % seq[0]
+            p.stdin.write("%s\nSELECT '%s';\n" % (sql, marker))
+            p.stdin.flush()
+            out = []
+            while True:
+                ln = p.stdout.readline()
+                if ln == "":
+                    raise DeployError("psql on %s/%s ended: %s" % (self.site, db, p.stderr.read()[-800:]))
+                ln = ln.rstrip("\r\n")
+                if ln == marker:
+                    return out
+                out.append(ln)
+        try:
+            ask("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;")
+            snap = ask("SELECT pg_export_snapshot();")[0]
+            stmts = ask(self.COUNT_SQL)
+            counts = {}
+            if stmts:
+                for ln in ask(" UNION ALL ".join(stmts) + ";"):
+                    k, v = ln.split("\t")
+                    counts[k] = int(v)
+            size = self.dump(db, path, snapshot=snap)
+            ask("COMMIT;")
+        finally:
+            try:
+                p.stdin.close()
+                p.wait(timeout=60)
+            except Exception:  # noqa: BLE001
+                p.kill()
+        return size, counts
+
+    def dump(self, db, path, snapshot=None):
         """pg_dump -Fc of `db` to a local file (streamed out of the container)."""
-        p = sites.docker(self.site, ["exec", self.container, "pg_dump", "-U", self.superuser, "-Fc", "-d", db],
-                         binary=True, check=False, timeout=3600)
+        snap = ["--snapshot=" + snapshot] if snapshot else []
+        p = sites.docker(self.site, ["exec", self.container, "pg_dump", "-U", self.superuser, "-Fc"] + snap +
+                         ["-d", db], binary=True, check=False, timeout=3600)
         if p.returncode != 0 or not p.stdout.startswith(b"PGDMP"):
             raise DeployError("pg_dump of %s on %s failed: %s" % (db, self.site, p.stderr.decode("utf-8",
                                                                                                   "replace")[-800:]))

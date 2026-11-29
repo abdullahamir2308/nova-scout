@@ -7,7 +7,8 @@ real mailbox or a real server, and everything it creates is removed at the end.
 
 What it proves, in order:
   1. new-tenant on site pc (w1t-a): base + dry tenant stack from the generator; the published set is exactly
-     tenant.workflows.published and a published Schedule Trigger really fires (mode=trigger);
+     tenant.workflows.published and a published Schedule Trigger really fires (mode=trigger); 1c the dashboard
+     (W5's tenants mode, its one secrets file) signs a client login in over HTTP and serves its tenant;
   2. new-tenant is idempotent: a further run changes nothing (no container, role password, workflow version,
      credential, state file or secret differs);
   3. backup + restore: daily dump of the active site, restored into fresh databases, every table's count equal;
@@ -16,7 +17,9 @@ What it proves, in order:
   5. cloud-up rehearsal against sim (w1t-b): no SSH executed, sim up STANDBY with the PC's backup restored;
   6. switch_to_cloud (pc -> sim), a failed switch (sim -> pc, reconcile fails: both paused), resume,
      switch_to_pc (sim -> pc), take_over_pc --force -- with a watcher sampling both sites throughout:
-     never both active (lock), never sending workflows published on both;
+     never both active (lock), never sending workflows published on both; every transition is printed with
+     its UTC time, and both sites' site_lock_history are replayed in time order (never both active); the old
+     site's dashboard shows the standby banner and the login followed the data to the new one;
   7. remove-tenant removes the dry tenant and refuses a non-dry id.
 """
 import hashlib

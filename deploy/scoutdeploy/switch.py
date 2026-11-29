@@ -111,8 +111,8 @@ def dump_tenant(site, tid, outdir, pg=None):
     for kind in ("data", "n8n"):
         db = names[kind]
         path = os.path.join(outdir, db + ".dump")
-        size = pg.dump(db, path)
-        out[db] = {"file": os.path.basename(path), "bytes": size, "counts": pg.table_counts(db)}
+        size, counts = pg.dump_with_counts(db, path)       # the counts are the dump's own (one snapshot)
+        out[db] = {"file": os.path.basename(path), "bytes": size, "counts": counts}
     return out
 
 
