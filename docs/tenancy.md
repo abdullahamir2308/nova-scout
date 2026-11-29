@@ -334,4 +334,10 @@ Tenant roots: `SCOUT_TENANTS_DIR` (default `<repo>/tenants`), site configs `SCOU
 
 ### Amendments
 
-(none yet)
+- **2026-11-30 (W7).** §4 base secrets also hold `SCOUT_DASH_AUTH_PASSWORD` (role `scout_dash_auth`, W5's control
+  migration 010); the dashboard container gets it, `SCOUT_DASHBOARD_SESSION_KEY` and the tenants'
+  `TENANT_<ID>_DB_DASH_PASSWORD` lines in one mounted file (`SCOUT_DASH_SECRETS_FILE`) and nothing else.
+- **2026-11-30 (W7).** §8b: `build_tenant.py` also builds `gpu-nudge.json` (`gpunudge01`) for every tenant; every
+  template lane (first touch and follow-up, CRO and research sites) bakes the tenant's opt-out line.
+- **2026-11-30 (W7).** Migration numbers used: W2 034–035, W3 040, W4 045, W6 050–052; control 001–002 (W1),
+  010 (W5). The rest of each range stays reserved.
