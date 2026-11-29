@@ -215,6 +215,22 @@ def main():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
+    print("\nthe template's exports (docs/tenancy.md 8b: the same functions with the same signatures)")
+    import b2b_build as Bb
+    clin = io.open(os.path.join(REPO, "n8n", "drafting", "code_template.js"), encoding="utf-8").read()
+    clin_rules = clin[:clin.index("// Node body")]
+    b2b = Bb.template_src()
+    b2b_rules = b2b[:b2b.index("// Node body")]
+    sig = lambda src, fn: (re.search(r"^function %s\(([^)]*)\) \{$" % re.escape(fn), src, re.M) or [None, None])[1]
+    st = io.open(os.path.join(REPO, "n8n", "sendtrack", "build_workflow.py"), encoding="utf-8").read()
+    used = json.loads(re.search(r"^TEMPLATE_USED = (\[.*?\])$", st, re.M).group(1).replace("'", '"'))
+    check("every function the sendtrack build calls on code_template.js (%s) is in SIGNATURES" % ", ".join(used),
+          set(used) <= set(Bb.SIGNATURES), sorted(set(used) - set(Bb.SIGNATURES)))
+    diff = {fn: (sig(clin_rules, fn), sig(b2b_rules, fn)) for fn in Bb.SIGNATURES
+            if not (sig(clin_rules, fn) == sig(b2b_rules, fn) == Bb.SIGNATURES[fn])}
+    check("each of the %d SIGNATURES is defined identically in drafting's code_template.js and code_b2b_template.js"
+          % len(Bb.SIGNATURES), not diff, diff)
+
     print("\nclinical output")
     check("n8n/workflows/*.json byte-identical before and after every build here", shipped_hashes() == before)
     g = subprocess.run(["git", "-C", REPO, "status", "--porcelain", "--", "n8n/workflows"], capture_output=True, text=True)

@@ -185,7 +185,17 @@ End to end (not part of `run_tests.py`; starts and removes its own containers, p
 ```powershell
 python n8n/b2b/e2e/e2e_b2b.py            # CSV -> ingested -> enriched -> scored (one fits, one dropped) -> drafted
 python n8n/b2b/e2e/e2e_b2b.py --keep     # leave the sandbox up afterwards
+python n8n/b2b/e2e/e2e_b2b.py --down     # remove it (containers and volumes of project w6t only)
 ```
+
+It builds `drywsix` with the shell's real `NOVASCOUT_*` exported, applies `postgres/migrations/*.sql` in
+order to `db_drywsix`, seeds it, imports the credential and the five workflows, and runs each with
+`n8n execute` (nothing is published): the CSV's seven rows give two leads and five refusals; FitCo's quoted
+fact survives the check and NoFit's invented one does not; the model (the stub) says FitCo fits (75 ->
+`contact_found`, its CSV contact is verified) and NoFit does not (`disqualified`); one draft is written and
+approves itself, the opt-out line its last line, its claims D1/B1/A1 from the library and P9 (unconfirmed)
+nowhere. Then the Overture fixture is ingested (2 of 8 places kept) and a second CSV run is a no-op. T7 is
+checked on the build output, every row the run wrote and the workflows n8n holds.
 
 ## For W7 (integration)
 
