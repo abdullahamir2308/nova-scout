@@ -21,7 +21,9 @@ SITES = {
     "nofit.example": (
         "<html><head><title>NoFit Bakery</title></head><body>"
         "<h1>NoFit Bakery</h1><p>Artisan sourdough bread baked fresh every morning in Munich.</p>"
-        "<p>Visit our cafe for coffee and cake. Open daily from 7am.</p></body></html>"
+        "<p>Visit our cafe for coffee and cake. Open daily from 7am.</p>"
+        "<p>Every loaf is shaped by hand from rye and spelt flour milled in Bavaria, and we bake cakes to order "
+        "for birthdays and weddings.</p></body></html>"
     ),
 }
 ABOUT = "<html><body><h2>About</h2><p>Our warehouse team handles pallets for retailers across northern Germany.</p></body></html>"

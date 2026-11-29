@@ -55,6 +55,8 @@ services:
     container_name: w6t-stub
     user: "65534:65534"
     read_only: true
+    tmpfs:
+      - /tmp    # the request log (stub_server.py); the root filesystem stays read-only
     sysctls:
       net.ipv4.ip_unprivileged_port_start: "0"
     environment:
