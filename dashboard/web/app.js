@@ -176,6 +176,22 @@ function wire(){
   const btn=$("#tblbtn"); btn.addEventListener("click",()=>{ const t=$("#tbl"); const open=t.hidden; t.hidden=!open; btn.setAttribute("aria-expanded",open); btn.textContent=open?"Hide table":"Show as table"; });
 }
 
+/* ---- who is signed in, the operator's tenant selector, the standby banner (tenants mode only) ----
+   The only forms on the page: sign out, and for the operator the tenant selector. Both post to this origin;
+   the server takes the tenant from the session, never from the page. */
+let WHO = "";
+function renderWho(me){
+  const key=JSON.stringify(me||null);
+  if(key===WHO) return; WHO=key;
+  if(!me){ $("#who").innerHTML=""; return; }
+  const pick=me.operator ? `<form method="post" action="/tenant"><select name="tenant" aria-label="Tenant">${(me.tenants||[]).map(t=>`<option value="${esc(t)}"${t===me.tenant?" selected":""}>${esc(t)}</option>`).join("")}</select><button class="btn" type="submit">Show</button></form>` : `<span>${esc(me.tenant||"")}</span>`;
+  $("#who").innerHTML=`${pick}<span class="muted">${esc(me.email)}</span><form method="post" action="/logout"><button class="linkbtn" type="submit">Sign out</button></form>`;
+}
+function renderSite(site){
+  const b=$("#standby"), on=!!(site && site.standby);
+  b.hidden=!on; b.textContent=on ? "This site is on standby — sending is paused here" : "";
+}
+
 /* ---- live data: fetched on load, on a niche click, and every minute ---- */
 function live(ok){ $("#live").classList.toggle("stale",!ok); $("#fresh").textContent=ok?"Live":"Offline"; }
 
@@ -183,10 +199,13 @@ async function load(){
   const asked=SEL;
   try{
     const r=await fetch("/api/data?niche="+encodeURIComponent(asked),{ cache:"no-store" });
+    if(r.status===401){ location.replace("/login?e=gone"); return; }
+    if(r.status===503){ const b=await r.json(); renderWho(b.me); renderSite(b.site); live(true);
+      $("#app").innerHTML=`<p class="sub empty">This dashboard is being set up. The numbers appear here once it is ready.</p>`; return; }
     if(!r.ok) throw new Error("HTTP "+r.status);
     const a=await r.json();
     if(asked!==SEL) return;                       // the selection moved on while this was in flight
-    live(true);
+    live(true); renderWho(a.me); renderSite(a.site);
     const key=JSON.stringify(a,(k,v)=>k==="asOf"?undefined:v);
     if(key!==LAST){ LAST=key; DATA=adapt(a); render(); }   // unchanged numbers: leave the page (and its animations) alone
   }catch(e){

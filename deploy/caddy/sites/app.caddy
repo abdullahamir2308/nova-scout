@@ -1,0 +1,23 @@
+# app.amitrixlabs.com: the client dashboard (CLOUD_PLAN W5; dashboard/README.md).
+# Imported by W1's deploy/caddy/Caddyfile (`import sites/*.caddy`); cloud site only.
+# Caddy obtains and renews the certificate itself (ports 80 and 443 are the only public TCP ports).
+#
+# Only the dashboard is behind this name: n8n and NocoDB are never public (CLOUD_PLAN section 3).
+# The dashboard runs with SCOUT_DASHBOARD_TLS=1 (cookie __Host-scout_session; Secure) and
+# SCOUT_DASHBOARD_TRUST_PROXY=1, and trusts only the last X-Forwarded-For entry, which Caddy sets
+# to the connecting client's address below (a client-sent X-Forwarded-For is replaced, not passed on).
+# Checked by dashboard/build_dashboard.py (check_caddy).
+
+app.amitrixlabs.com {
+	encode gzip
+	request_body {
+		max_size 16KB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy dashboard:3001 {
+		header_up X-Forwarded-For {remote_host}
+	}
+}
