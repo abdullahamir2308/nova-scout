@@ -1,0 +1,207 @@
+# deploy/compose/base.yml -- the shared services of one site (docs/CLOUD_PLAN.md section 4, docs/tenancy.md
+# section 7). deploy/scout.py generate renders it into deploy/state/<site>/base.compose.yml; the same source
+# serves pc, cloud and sim, and everything that differs comes from deploy/sites/<site>.json:
+#   @@...@@   filled by the generator (names, ports, image pins, the tenant networks postgres joins);
+#   ${...}    secrets, interpolated by docker compose from deploy/state/<site>/base.env (mode 600) -- the
+#             rendered compose file itself holds no secret;
+#   profiles  caddy (public site only), grafana (pc only, operator), sink (a site with dry tenants / sim).
+#
+# Containment is the root docker-compose.yml's, unchanged: every image pinned to version AND digest
+# (deploy/images.json), every published port on 127.0.0.1 (deploy/scoutdeploy/guard.py refuses anything else,
+# except Caddy's 80/443 on the public site), the python services read-only, uid 65534, code mounted read-only,
+# memory-limited. Networks are created by deploy/scout.py, not by compose: <prefix>_base for these services,
+# <prefix>_t_<id> per tenant -- postgres joins every tenant network, nothing else here does (the sink joins
+# dry tenants' only), so a tenant's containers reach postgres and their own sidecars and nothing of another's.
+name: @@PROJECT@@
+
+services:
+  postgres:
+    image: @@IMG_POSTGRES@@
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${SCOUT_PG_SUPERUSER}
+      POSTGRES_PASSWORD: ${SCOUT_PG_SUPERUSER_PASSWORD}
+      # No database named after the superuser; every database is created by deploy/scout.py (tenancy.md s7).
+      POSTGRES_DB: postgres
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:@@PORT_POSTGRES@@:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SCOUT_PG_SUPERUSER} -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      base: {}
+@@POSTGRES_TENANT_NETWORKS@@
+
+  dashboard:
+    # The multi-tenant dashboard (W5: dashboard/README.md "The secret interface"; build_dashboard.py checks this
+    # block). Its only secrets are in ONE mounted file, deploy/state/<site>/dash/secrets.env, written by the
+    # generator with exactly SCOUT_DASH_AUTH_PASSWORD (role scout_dash_auth on scout_control),
+    # SCOUT_DASHBOARD_SESSION_KEY and one TENANT_<ID>_DB_DASH_PASSWORD per tenant (role t_<id>_dash) -- the
+    # server refuses the file whole if it carries anything else, and re-reads it per request (a new tenant needs
+    # no restart). Never a tenant owner's, the superuser's or a mailbox password.
+    # The image is written out (not @@IMG_PYTHON@@) because build_dashboard.py reads it from this source; the
+    # generator refuses it unless it equals deploy/images.json's python pin.
+    image: python:3.12.15-alpine3.24@sha256:b658b05ce9c4eb97ec6fc19424818a1f31993659c2b505a532f470e83807815d
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 128m
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      SCOUT_DASHBOARD_MODE: tenants
+      SCOUT_SITE: @@SITE@@
+      SCOUT_DASHBOARD_DB_HOST: postgres
+      SCOUT_DASHBOARD_DB_PORT: "5432"
+      SCOUT_DASHBOARD_TLS: "@@DASH_TLS@@"
+      SCOUT_DASHBOARD_TRUST_PROXY: "@@DASH_TRUST_PROXY@@"
+      SCOUT_DASHBOARD_ALLOWED_HOSTS: "@@DASH_ALLOWED_HOSTS@@"
+      SCOUT_DASH_SECRETS_FILE: /run/scout-dash/secrets.env
+    volumes:
+      - @@REPO@@/dashboard/web:/opt/novascout/dashboard:ro
+      - @@DASH_SECRETS_DIR@@:/run/scout-dash:ro
+    ports:
+      - "127.0.0.1:@@PORT_DASHBOARD@@:3001"
+    command: ["python", "-u", "/opt/novascout/dashboard/server.py"]
+    networks:
+      base: {}
+
+  nocodb:
+    # Operator only (never public, plan section 3): 127.0.0.1, reached over WireGuard or an SSH port-forward
+    # on the cloud. NC_ALLOW_LOCAL_EXTERNAL_DBS as in the root compose (it reaches postgres on the base network).
+    image: @@IMG_NOCODB@@
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NC_ALLOW_LOCAL_EXTERNAL_DBS: "true"
+      NC_DISABLE_TELE: "true"
+    volumes:
+      - nocodb_data:/usr/app/data
+    ports:
+      - "127.0.0.1:@@PORT_NOCODB@@:8080"
+    networks:
+      base: {}
+
+  grafana:
+    # Operator-only detailed view, pc only (profile grafana). Same settings as the root compose. Its data source
+    # file (dashboard/grafana/provisioning, W5's) still names novascout/nova_dashboard; W5/W7 point it at
+    # db_amitrix as t_amitrix_dash, whose password arrives here as NOVASCOUT_DASHBOARD_DB_PASSWORD.
+    image: @@IMG_GRAFANA@@
+    profiles: ["grafana"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 768m
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${SCOUT_GRAFANA_ADMIN_PASSWORD}
+      NOVASCOUT_DASHBOARD_DB_PASSWORD: ${SCOUT_GRAFANA_DB_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_UNIFIED_ALERTING_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_ANALYTICS_FEEDBACK_LINKS_ENABLED: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/nova-scout.json
+      GF_LOG_MODE: console
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - @@REPO@@/dashboard/grafana/provisioning:/etc/grafana/provisioning:ro
+      - @@REPO@@/dashboard/grafana/dashboards:/etc/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:@@PORT_GRAFANA@@:3000"
+    networks:
+      base: {}
+
+  # >>> public site only (the generator removes this service on any other site)
+  caddy:
+    # Public site only (profile caddy): TLS for the dashboard. The only service allowed off 127.0.0.1, and only
+    # 80 and 443/tcp (HTTP/3 is off in the Caddyfile, so ufw needs no 443/udp). Site blocks: deploy/caddy/sites/
+    # (W5). Root inside the container is kept only for writing /data; every capability but binding low ports
+    # is dropped.
+    image: @@IMG_CADDY@@
+    profiles: ["caddy"]
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 256m
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      SCOUT_DOMAIN: "@@DOMAIN@@"
+    volumes:
+      - @@REPO@@/deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - @@REPO@@/deploy/caddy/sites:/etc/caddy/sites:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+    networks:
+      base: {}
+  # <<< public site only
+
+  smtp-sink:
+    # Dry-run tenants and the sim site (profile sink): n8n/sendtrack/dryrun/smtp_sink.js, which captures every
+    # message to /sink (tmpfs) and delivers nothing; deploy/sink/run_sink.js only makes it listen on the
+    # container's network instead of loopback. Joins the base network and dry tenants' networks only. Run on
+    # the pinned n8n image because it has node; nothing of n8n runs.
+    image: @@IMG_N8N@@
+    profiles: ["sink"]
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /sink:mode=1777
+    mem_limit: 128m
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["node", "/opt/sink-wrap/run_sink.js", "/sink", "2525"]
+    volumes:
+      - @@REPO@@/n8n/sendtrack/dryrun:/opt/sink:ro
+      - @@REPO@@/deploy/sink:/opt/sink-wrap:ro
+    ports:
+      - "127.0.0.1:@@PORT_SINK@@:2525"
+    networks:
+      base: {}
+@@SINK_TENANT_NETWORKS@@
+
+networks:
+  base:
+    name: @@NET_BASE@@
+    external: true
+@@TENANT_NETWORK_DECLS@@
+
+volumes:
+  pg_data:
+  nocodb_data:
+  grafana_data:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,94 @@
+# deploy/compose/tenant.yml -- one tenant's own services (docs/CLOUD_PLAN.md D3, docs/tenancy.md section 7).
+# deploy/scout.py generate renders it into deploy/state/<site>/t-<id>.compose.yml, compose project
+# <prefix>-t-<id>; secrets come from deploy/state/<site>/t-<id>.env (mode 600), never from this file.
+#
+# Every service is on the tenant's own network <prefix>_t_<id> only, which postgres (and, for a dry tenant, the
+# SMTP sink) also joins: n8n reaches postgres as `postgres` and the sidecars by their unchanged hostnames
+# (http://imap-health:8765, http://smtp-send:8766), and cannot resolve or reach another tenant's containers.
+# n8n connects as t_<id>_owner to n8n_<id> with this tenant's own N8N_ENCRYPTION_KEY.
+#
+# The sidecars keep the root compose's containment exactly: pinned image, uid 65534, read-only filesystem,
+# code mounted read-only, only the mailbox's own settings, and NO published port (the guard refuses one).
+name: @@PROJECT@@
+
+services:
+  n8n:
+    image: @@IMG_N8N@@
+    restart: unless-stopped
+    mem_limit: @@N8N_MEM_LIMIT@@
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: @@DB_N8N@@
+      DB_POSTGRESDB_USER: @@ROLE_OWNER@@
+      DB_POSTGRESDB_PASSWORD: ${@@ENV_PREFIX@@DB_OWNER_PASSWORD}
+      N8N_ENCRYPTION_KEY: ${@@ENV_PREFIX@@N8N_ENCRYPTION_KEY}
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      GENERIC_TIMEZONE: Asia/Karachi
+    volumes:
+      - n8n_data:/home/node/.n8n
+    ports:
+      - "127.0.0.1:@@PORT_N8N@@:5678"
+    networks:
+      - tenant
+
+  imap-health:
+    # n8n/sendtrack/imap_health_server.py, as in the root compose (Master Ref Section 9, Workflow 6).
+    image: @@IMG_PYTHON@@
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 128m
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NOVASCOUT_MAILBOX_ADDRESS: "@@MAILBOX_ADDRESS@@"
+      NOVASCOUT_MAILBOX_PASSWORD: ${@@ENV_PREFIX@@MAILBOX_PASSWORD}
+      NOVASCOUT_IMAP_HOST: "@@IMAP_HOST@@"
+      NOVASCOUT_IMAP_PORT: "@@IMAP_PORT@@"
+      NOVASCOUT_MASTER_REF: /opt/novascout/NovaScout_MasterRef.md
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - @@REPO@@/n8n/sendtrack:/opt/novascout/sendtrack:ro
+      - @@REPO@@/NovaScout_MasterRef.md:/opt/novascout/NovaScout_MasterRef.md:ro
+    command: ["python", "-u", "/opt/novascout/sendtrack/imap_health_server.py"]
+    networks:
+      - tenant
+
+  smtp-send:
+    # n8n/sendtrack/smtp_send_server.py, as in the root compose (Master Ref Section 9, Workflow 7). It refuses
+    # any From but this tenant's mailbox. A dry tenant's points at the site's SMTP sink.
+    image: @@IMG_PYTHON@@
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 128m
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NOVASCOUT_MAILBOX_ADDRESS: "@@MAILBOX_ADDRESS@@"
+      NOVASCOUT_MAILBOX_PASSWORD: ${@@ENV_PREFIX@@MAILBOX_PASSWORD}
+      NOVASCOUT_SMTP_HOST: "@@SMTP_HOST@@"
+      NOVASCOUT_SMTP_PORT: "@@SMTP_PORT@@"
+      NOVASCOUT_SENDER_NAME: "@@SENDER_NAME@@"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - @@REPO@@/n8n/sendtrack:/opt/novascout/sendtrack:ro
+    command: ["python", "-u", "/opt/novascout/sendtrack/smtp_send_server.py"]
+    networks:
+      - tenant
+
+networks:
+  tenant:
+    name: @@NET_TENANT@@
+    external: true
+
+volumes:
+  n8n_data:

@@ -1,5 +1,5 @@
 {
-  "$comment": "Site config (docs/tenancy.md section 7). Frozen keys; W1 owns this file after W0.",
+  "$comment": "Site config (docs/tenancy.md section 7). Frozen keys; W1 owns this file after W0. W1 optional key: grafana (operator-only Grafana, profile grafana; deploy/scoutdeploy/sites.py).",
   "site": "pc",
   "prefix": "scout",
   "port_offset": 0,
@@ -13,5 +13,6 @@
   },
   "peer_site": "cloud",
   "exists": true,
-  "smtp_sink": false
+  "smtp_sink": false,
+  "grafana": true
 }

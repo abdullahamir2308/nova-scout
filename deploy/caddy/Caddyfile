@@ -1,0 +1,14 @@
+# Caddy on the public (cloud) site only -- docker compose profile `caddy` (deploy/compose/base.yml).
+# TLS certificates are obtained automatically for each site block's domain (Let's Encrypt, HTTP-01 on :80).
+# Site blocks live in deploy/caddy/sites/*.caddy (W5 owns them: app.amitrixlabs.com -> dashboard:3001).
+# Nothing else is proxied: n8n and NocoDB are never reachable from the internet (docs/CLOUD_PLAN.md section 3).
+{
+	# HTTP/1.1 and HTTP/2 only: no HTTP/3, so the firewall needs 443/tcp and nothing on UDP but WireGuard.
+	servers {
+		protocols h1 h2
+	}
+	# The admin API stays on the container's loopback (caddy reload uses it); it is not published.
+	admin localhost:2019
+}
+
+import sites/*.caddy
