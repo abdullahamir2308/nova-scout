@@ -127,6 +127,10 @@ t.check('a line that is the text with one word changed is not the line',
   reason(BODY + '\n\n' + LINE.replace('again', 'ever')), 'opt-out-line-not-last');
 t.check('the line, then anything after it -> refused', reason(WITH_LINE + '\n\nSent from my phone'),
   'opt-out-line-not-last');
+t.check('required with no text to compare -> refused per draft too', reason(WITH_LINE, { required: true, text: '' }),
+  'opt-out-text-unset');
+t.check('not required -> a body without the line passes ineligibility()', reason(BODY, { required: false, text: '' }),
+  null);
 t.check('the line twice -> refused', reason(BODY + '\n\n' + LINE + '\n\n' + LINE), 'opt-out-line-repeated');
 t.check('the line glued to the signature (no blank line) -> refused', reason(BODY + '\n' + LINE),
   'opt-out-line-not-separated');
@@ -157,6 +161,7 @@ t.check('a pin in the future is week 1, never week 0', W({ warmup_start: '2027-0
 t.check('daily_cap 3 lowers a week-1 ceiling of 5 to 3', W({ daily_cap: '3' }).ceiling, 3);
 t.check('daily_cap 80 never raises the week-5 ceiling above 50',
   W({ first_external_send_at: '2026-09-15T04:00:00Z', daily_cap: '80' }).ceiling, 50);
+t.check('... the cap itself is clamped to 50 (it can never lift a later, higher row)', W({ daily_cap: '80' }).daily_cap, 50);
 t.check('daily_cap 50 in week 2 leaves the week ceiling (10)',
   W({ first_external_send_at: '2026-11-19T08:00:00Z', daily_cap: '50' }).ceiling, 10);
 const THREE = ['09', '10', '11'].map((h) => ({ at: '2026-11-30T' + h + ':00:00Z', kind: 'sent-folder' }));
@@ -212,6 +217,10 @@ t.check('a tenant line that itself says "stop"/"unsubscribe" is stripped too: qu
 t.check('... while their own "stop" still is', verdict('stop', custom), ['opt-out', 'stop']);
 t.check('the retired 2026-10-19 sentence is still stripped as well',
   verdict("Interested.\n\nIf this isn't relevant, reply 'no' and I won't follow up."), ['reply', null]);
+t.check('... so a "no" typed under the pasted retired sentence is their answer',
+  verdict("If this isn't relevant, reply 'no' and I won't follow up.\nno"), ['opt-out', 'no']);
+t.check('a re-wrapped tenant line that says "stop"/"unsubscribe" is stripped too',
+  verdict("Call me Tuesday.\n\nNot for you? Reply 'stop' to\nunsubscribe from these emails.", custom), ['reply', null]);
 
 // --- the templates, with the line baked ------------------------------------------------------------
 const RAW = fs.readFileSync(path.join(DRAFTING, 'code_template.js'), 'utf8');
