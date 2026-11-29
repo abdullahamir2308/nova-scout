@@ -1,0 +1,10 @@
+[
+  {"id": "08f1f0a0000000001", "name": "Hafen Logistik GmbH", "cat": "logistics_service", "website": "https://www.hafen-logistik.example/", "locality": "Hamburg", "region": "HH", "country": "DE", "operating_status": "open", "src": ["meta:CDLA-Permissive-2.0"]},
+  {"id": "08f1f0a0000000002", "name": "Baeckerei Korn", "cat": "bakery", "website": "https://korn.example/", "locality": "Hamburg", "region": "HH", "country": "DE", "operating_status": "open", "src": ["meta:CDLA-Permissive-2.0"]},
+  {"id": "08f1f0a0000000003", "name": "Closed Freight", "cat": "logistics_service", "website": "https://closed.example/", "locality": "Bremen", "region": "HB", "country": "DE", "operating_status": "permanently_closed", "src": ["foursquare:Apache-2.0"]},
+  {"id": "08f1f0a0000000004", "name": "Maas Cargo BV", "cat": "logistics_service", "website": "http://maas-cargo.example", "locality": "Rotterdam", "region": "ZH", "country": "NL", "operating_status": "open", "src": ["msft:CDLA-Permissive-2.0", "meta:CDLA-Permissive-2.0"]},
+  {"id": "08f1f0a0000000005", "name": "Amsterdam Hauliers", "cat": "logistics_service", "website": "https://ams-haul.example/", "locality": "Amsterdam", "region": "NH", "country": "NL", "operating_status": "open", "src": ["meta:CDLA-Permissive-2.0"]},
+  {"id": "08f1f0a0000000006", "name": "Facebook Only Freight", "cat": "logistics_service", "website": "https://facebook.com/onlyfreight", "locality": "Berlin", "region": "BE", "country": "DE", "operating_status": "open", "src": ["meta:CDLA-Permissive-2.0"]},
+  {"id": "08f1f0a0000000007", "name": "Hafen Logistik Branch", "cat": "logistics_service", "website": "hafen-logistik.example/branch", "locality": "Kiel", "region": "SH", "country": "DE", "operating_status": null, "src": ["meta:CDLA-Permissive-2.0"]},
+  {"id": "08f1f0a0000000008", "name": "Gmail Movers", "cat": "logistics_service", "website": "gmail.com", "locality": "Munich", "region": "BY", "country": "DE", "operating_status": "open", "src": ["meta:CDLA-Permissive-2.0"]}
+]

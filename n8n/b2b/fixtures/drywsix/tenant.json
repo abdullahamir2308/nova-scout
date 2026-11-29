@@ -1,0 +1,28 @@
+{
+  "$comment": "W6 test fixture: a dry b2b client tenant. Fake company, fake domains (.example), never a real address. Tests copy this directory into a temp SCOUT_TENANTS_DIR.",
+  "id": "drywsix",
+  "kind": "client",
+  "display_name": "Dry W6 Logistics Software (test)",
+  "slot": 6,
+  "sites": ["sim", "pc"],
+  "market": "b2b",
+  "sender": {"name": "Dana Dryrun", "title": "Head of Partnerships, Acme Slots"},
+  "mailbox": {"address": "dana@acme-slots.example", "zoho_region": "eu"},
+  "opt_out": {"enabled": true, "text": "If this isn't relevant, reply 'no' and I won't email again."},
+  "icp": {
+    "description": "Independent logistics companies with 20-200 employees that run their own warehouse and still book deliveries by phone or email.",
+    "countries": ["Germany", "Netherlands", "Poland"]
+  },
+  "claims": "claims.json",
+  "lead_sources": [
+    {"type": "csv", "path": "accounts.csv"},
+    {"type": "overture", "categories": ["logistics_service", "warehouse"], "locations": ["Germany", "Rotterdam, Netherlands"]}
+  ],
+  "sending": {"daily_cap": 50, "warmup_start": null},
+  "business_hours": {"start": "09:00", "end": "17:00", "weekend_sending": false, "extra_clocks": []},
+  "approval": {"auto_approve_email": true, "require_human_for": []},
+  "model": {"source": "local"},
+  "gpu_gate": {"backlog_threshold": 200, "backlog_max_age_days": 3, "probe_timeout_s": 3},
+  "workflows": {"published": ["ingestCsv01", "ingestOverture01", "enrichment01", "scoring0001", "contacts0001", "drafting0001", "send0001"]},
+  "dashboard": {"niches": []}
+}

@@ -1,0 +1,9 @@
+{
+  "$comment": "W6 test fixture claims (fake client).",
+  "claims": [
+    {"code": "D1", "slot": "description", "body": "Acme Slots lets carriers book delivery slots at independent warehouses online.", "confirmed": true, "source_note": "fixture"},
+    {"code": "B1", "slot": "benefit", "body": "Warehouse teams stop taking booking calls and see every slot in one calendar.", "confirmed": true, "source_note": "fixture"},
+    {"code": "A1", "slot": "ask", "body": "Would a short call next week be useful?", "confirmed": true, "source_note": "fixture"},
+    {"code": "P9", "slot": "proof", "body": "This proof line is not confirmed and must never be printed.", "confirmed": false, "source_note": "fixture"}
+  ]
+}
