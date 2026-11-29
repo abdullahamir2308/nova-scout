@@ -1,0 +1,58 @@
+# W4 end-to-end sandbox (n8n/gpu_gate/e2e/run_e2e.py). Project w4t-e2e, containers w4t-*, nothing shared with the
+# live stack. Images are docker-compose.yml's pins (tag AND digest). Ports: 127.0.0.1 only, W4's range 24000-24999.
+# The stub stands in for Ollama (port 24434) AND for two lead websites (port 80, aliases stub-a / stub-b), so no
+# request leaves the sandbox and the real Ollama on this PC is never called.
+name: w4t-e2e
+services:
+  postgres:
+    image: postgres:16.15@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97
+    container_name: w4t-postgres
+    environment:
+      POSTGRES_USER: novascout
+      POSTGRES_PASSWORD: ${W4T_PG_PASSWORD:?run run_e2e.py}
+      POSTGRES_DB: postgres
+    volumes:
+      - w4t_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U novascout"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  n8n:
+    image: n8nio/n8n:2.44.6@sha256:d02752c6ab446ae9db8deec2f9cc887c378f77cdcad31650814df936b7386dfb
+    container_name: w4t-n8n
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: novascout
+      DB_POSTGRESDB_PASSWORD: ${W4T_PG_PASSWORD:?run run_e2e.py}
+      N8N_ENCRYPTION_KEY: ${W4T_N8N_KEY:?run run_e2e.py}
+      GENERIC_TIMEZONE: Asia/Karachi
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+    volumes:
+      - w4t_n8n:/home/node/.n8n
+    ports:
+      - "127.0.0.1:24678:5678"
+
+  stub:
+    image: python:3.12.15-alpine3.24@sha256:b658b05ce9c4eb97ec6fc19424818a1f31993659c2b505a532f470e83807815d
+    container_name: w4t-stub
+    command: ["python", "-u", "/stub/ollama_stub.py"]
+    volumes:
+      - ./ollama_stub.py:/stub/ollama_stub.py:ro
+    networks:
+      default:
+        aliases: [ollama-stub, stub-a, stub-b]
+    ports:
+      - "127.0.0.1:24434:24434"
+
+volumes:
+  w4t_pg:
+  w4t_n8n:
