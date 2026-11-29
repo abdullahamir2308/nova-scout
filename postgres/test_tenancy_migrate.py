@@ -275,6 +275,8 @@ SELECT r.rolname || ':' || string_agg(d.datname, ',' ORDER BY d.datname)
         self.assertEqual(psql("postgres", "CREATE DATABASE novascout;").returncode, 0)
         r = psql("novascout", dump)
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        # A one-database dump carries no database-level ACL: the grant 033 made on the live novascout.
+        self.assertEqual(psql("postgres", "GRANT CONNECT ON DATABASE novascout TO nova_dashboard;").returncode, 0)
         p = self.migrate("--tenant", "amitrix", "--db", "novascout", "--baseline", "--legacy-superuser")
         self.assertIn("applied 034_tenant_settings.sql as superuser", p.stdout)
         self.assertEqual(val("novascout", "SELECT has_database_privilege('nova_dashboard', 'novascout', 'CONNECT') "
