@@ -45,11 +45,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # (rule T7), the output goes to SCOUT_BUILD_OUT, and every source text is personalised from amitrix's identity
 # (the one the templates and the Master Ref are written in) to this tenant's before any check runs.
 import sys  # noqa: E402
-sys.path.append(os.path.join(HERE, "..", ".."))
+_root = next((d for d in [os.path.join(HERE, "..", ".."), os.environ.get("SCOUT_REPO", "")]
+              + [os.path.join(os.getcwd(), *[".."] * _i) for _i in range(6)]
+              if d and os.path.isfile(os.path.join(d, "tenants", "tenant.py"))), None)
+if _root is None:  # a drift test may run a copy of this stage outside the repo; its cwd is inside it
+    raise SystemExit("tenants/tenant.py not found next to this stage or above the working directory "
+                     "(set SCOUT_REPO to the repo root)")
+sys.path.append(os.path.abspath(_root))
 from tenants import tenant as _tenant  # noqa: E402
 TENANT_ID, SITE, TENANT = _tenant.build_target()
 _LEGACY = _tenant.is_legacy(TENANT_ID)
-OUT = _tenant.build_out_file(TENANT_ID, SITE, "drafting.json", os.environ.get("DRAFTING_OUT"))
+OUT = _tenant.build_out_file(TENANT_ID, SITE, "drafting.json", os.environ.get("DRAFTING_OUT"), os.path.join(HERE, "..", "workflows"))
 
 MASTER_REF = _tenant.legacy_env(
     "NOVASCOUT_MASTER_REF", os.path.join(HERE, "..", "..", "NovaScout_MasterRef.md"), TENANT_ID

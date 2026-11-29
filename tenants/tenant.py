@@ -342,45 +342,52 @@ def _inside(path, folder):
     return p == f or p.startswith(f.rstrip("\\/") + os.sep)
 
 
-def build_out_dir(tenant_id, site, override=None):
+def build_out_dir(tenant_id, site, override=None, default=None):
     """The directory a stage build writes into. `override` (a stage's own *_OUT variable, already read by the
-    caller) wins, then SCOUT_BUILD_OUT, then n8n/workflows/ -- which only amitrix on pc may use: any other
-    tenant or site without SCOUT_BUILD_OUT is refused, and so is pointing one at n8n/workflows/."""
+    caller) wins, then SCOUT_BUILD_OUT, then `default` -- the stage's own `<stage>/../workflows`, i.e.
+    n8n/workflows/ (a drift test running a copy of the stage elsewhere keeps writing next to its copy, as before)
+    -- which only amitrix on pc may use: any other tenant or site without SCOUT_BUILD_OUT is refused, and so is
+    pointing one at n8n/workflows/."""
+    default = default or repo_workflows_dir()
     out = (override or "").strip() or os.environ.get("SCOUT_BUILD_OUT", "").strip()
     if not out:
         if not is_default_target(tenant_id, site):
             raise SystemExit("building tenant %r for site %r: set SCOUT_BUILD_OUT (python n8n/build_tenant.py "
                              "does) -- a build never writes n8n/workflows/ for anyone but amitrix on pc "
                              "(docs/tenancy.md section 8b)" % (tenant_id, site))
-        out = repo_workflows_dir()
-    check_out_path(tenant_id, site, out)
+        out = default
+    check_out_path(tenant_id, site, out, default)
     return out
 
 
-def build_out_file(tenant_id, site, filename, override=None):
+def build_out_file(tenant_id, site, filename, override=None, default_dir=None):
     """The file a stage build writes: `override` (a stage's own *_OUT, a full path) wins, else
     build_out_dir()/filename. Same refusal as build_out_dir()."""
     if (override or "").strip():
-        check_out_path(tenant_id, site, override)
+        check_out_path(tenant_id, site, override, default_dir)
         return override
-    return os.path.join(build_out_dir(tenant_id, site), filename)
+    return os.path.join(build_out_dir(tenant_id, site, None, default_dir), filename)
 
 
-def check_out_path(tenant_id, site, path):
-    if not is_default_target(tenant_id, site) and _inside(path, repo_workflows_dir()):
-        raise SystemExit("refusing to write %s for tenant %r on site %r: n8n/workflows/ holds amitrix's pc "
-                         "workflows only (docs/tenancy.md section 8b)" % (path, tenant_id, site))
+def check_out_path(tenant_id, site, path, default_dir=None):
+    if is_default_target(tenant_id, site):
+        return
+    for folder in filter(None, (repo_workflows_dir(), default_dir)):
+        if _inside(path, folder):
+            raise SystemExit("refusing to write %s for tenant %r on site %r: n8n/workflows/ holds amitrix's pc "
+                             "workflows only (docs/tenancy.md section 8b)" % (path, tenant_id, site))
 
 
-def build_input(tenant_id, site, filename):
+def build_input(tenant_id, site, filename, default_dir=None):
     """A workflow a later build derives from (drafting.json for the research-site lane, ingestion-ichgcp.json
-    for Contacts' CSV check): this target's build output when it is there, else the committed one."""
+    for Contacts' CSV check): this target's build output when it is there, else the committed one (`default_dir`,
+    the stage's own `<stage>/../workflows`)."""
     out = os.environ.get("SCOUT_BUILD_OUT", "").strip()
     if out and os.path.isfile(os.path.join(out, filename)):
         return os.path.join(out, filename)
     if not out and not is_default_target(tenant_id, site):
         raise SystemExit("building tenant %r for site %r: set SCOUT_BUILD_OUT" % (tenant_id, site))
-    return os.path.join(repo_workflows_dir(), filename)
+    return os.path.join(default_dir or repo_workflows_dir(), filename)
 
 
 def ollama_base_url(site):

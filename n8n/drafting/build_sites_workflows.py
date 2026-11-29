@@ -34,15 +34,23 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # byte-identical to before tenancy). For any other tenant nothing NOVASCOUT_* is read (rule T7) and the output
 # goes to SCOUT_BUILD_OUT.
 import sys  # noqa: E402
-sys.path.append(os.path.join(HERE, "..", ".."))
+_root = next((d for d in [os.path.join(HERE, "..", ".."), os.environ.get("SCOUT_REPO", "")]
+              + [os.path.join(os.getcwd(), *[".."] * _i) for _i in range(6)]
+              if d and os.path.isfile(os.path.join(d, "tenants", "tenant.py"))), None)
+if _root is None:  # a drift test may run a copy of this stage outside the repo; its cwd is inside it
+    raise SystemExit("tenants/tenant.py not found next to this stage or above the working directory "
+                     "(set SCOUT_REPO to the repo root)")
+sys.path.append(os.path.abspath(_root))
 from tenants import tenant as _tenant  # noqa: E402
 TENANT_ID, SITE, TENANT = _tenant.build_target()
 # Derived from this target's own drafting.json / follow-ups.json (its SCOUT_BUILD_OUT), and every source text is
 # personalised from amitrix's identity to this tenant's, as the drafting and sendtrack builds do.
-DRAFTING = _tenant.build_input(TENANT_ID, SITE, "drafting.json")
-FOLLOWUPS = _tenant.build_input(TENANT_ID, SITE, "follow-ups.json")
-OUT_DRAFT = _tenant.build_out_file(TENANT_ID, SITE, "drafting-sites.json", os.environ.get("DRAFTING_SITES_OUT"))
-OUT_FU = _tenant.build_out_file(TENANT_ID, SITE, "follow-ups-sites.json", os.environ.get("FOLLOWUPS_SITES_OUT"))
+DRAFTING = _tenant.build_input(TENANT_ID, SITE, "drafting.json", os.path.join(HERE, "..", "workflows"))
+FOLLOWUPS = _tenant.build_input(TENANT_ID, SITE, "follow-ups.json", os.path.join(HERE, "..", "workflows"))
+OUT_DRAFT = _tenant.build_out_file(TENANT_ID, SITE, "drafting-sites.json", os.environ.get("DRAFTING_SITES_OUT"),
+                                     os.path.join(HERE, "..", "workflows"))
+OUT_FU = _tenant.build_out_file(TENANT_ID, SITE, "follow-ups-sites.json", os.environ.get("FOLLOWUPS_SITES_OUT"),
+                                  os.path.join(HERE, "..", "workflows"))
 # --- end tenancy ------------------------------------------------------------------------------------------
 
 MARK = "// Node body"
