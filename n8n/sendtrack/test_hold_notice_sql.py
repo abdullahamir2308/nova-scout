@@ -29,8 +29,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 WF = os.path.join(HERE, "..", "workflows")
 MIGRATION = os.path.join(REPO, "postgres", "migrations", "028_hold_notifications.sql")
-PG = "nova-scout-postgres-1"
-PGUSER = "novascout"
+PG = os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1")
+PGUSER = os.environ.get("NOVASCOUT_PG_USER", "novascout")
 SCRATCH = "novascout_holdnotice_test_%d" % os.getpid()
 OPERATOR = "operator@ops.example"
 AUTH = "mx.zohomail.com;\tdkim=pass;\tspf=pass (zohomail.com: domain of ops.example designates 1.2.3.4)"
@@ -141,7 +141,7 @@ def main():
     psql("postgres", "DROP DATABASE IF EXISTS %s WITH (FORCE);\nCREATE DATABASE %s;" % (SCRATCH, SCRATCH))
     try:
         schema = subprocess.run(["docker", "exec", PG, "pg_dump", "-U", PGUSER, "--schema-only", "--no-owner",
-                                 "novascout"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+                                 os.environ.get("NOVASCOUT_PG_DB", "novascout")], stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
                                 errors="replace")
         if schema.returncode:
             raise SystemExit("pg_dump --schema-only failed:\n" + schema.stderr[-1500:])

@@ -190,7 +190,7 @@ CASES = [
 
 
 def live():
-    out = subprocess.run(["docker", "exec", "-i", "nova-scout-postgres-1", "psql", "-U", "novascout", "-d", "novascout", "-At",
+    out = subprocess.run(["docker", "exec", "-i", os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1"), "psql", "-U", os.environ.get("NOVASCOUT_PG_USER", "novascout"), "-d", "novascout", "-At",
                           "-c", "SELECT json_object_agg(code, templates) FROM niches;"], capture_output=True, text=True,
                          encoding="utf-8")
     rows = json.loads(out.stdout.strip())

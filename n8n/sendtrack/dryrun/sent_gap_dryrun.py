@@ -48,10 +48,10 @@ REPO = os.path.abspath(os.path.join(SENDTRACK, "..", ".."))
 sys.path.insert(0, SENDTRACK)
 import imap_health_server  # noqa: E402 -- parse_result(), the checker's own shaping
 
-N8N = "nova-scout-n8n-1"
-PG = "nova-scout-postgres-1"
-PGUSER = "novascout"
-REAL, DRY = "novascout", "novascout_dryrun"
+N8N = os.environ.get("NOVASCOUT_N8N_CONTAINER", "nova-scout-n8n-1")
+PG = os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1")
+PGUSER = os.environ.get("NOVASCOUT_PG_USER", "novascout")
+REAL, DRY = os.environ.get("NOVASCOUT_PG_DB", "novascout"), "novascout_dryrun"
 MIGRATION = os.path.join(REPO, "postgres", "migrations", "024_sent_mirror_health.sql")
 SINK_DIR, SINK_JS = "/tmp/novascout_gap_sink", "/tmp/novascout_gap_smtp_sink.js"
 STUB_JS, ANSWER = "/tmp/novascout_checker_stub.js", "/tmp/novascout_checker_answer.json"

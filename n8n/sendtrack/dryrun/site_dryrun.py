@@ -44,8 +44,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SENDTRACK = os.path.dirname(HERE)
 REPO = os.path.abspath(os.path.join(SENDTRACK, "..", ".."))
 WF = os.path.join(REPO, "n8n", "workflows")
-N8N, PG, PGUSER = "nova-scout-n8n-1", "nova-scout-postgres-1", "novascout"
-REAL, BASE, DRY = "novascout", "novascout_dryrun_base", "novascout_dryrun"
+N8N, PG, PGUSER = os.environ.get("NOVASCOUT_N8N_CONTAINER", "nova-scout-n8n-1"), os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1"), os.environ.get("NOVASCOUT_PG_USER", "novascout")
+REAL, BASE, DRY = os.environ.get("NOVASCOUT_PG_DB", "novascout"), "novascout_dryrun_base", "novascout_dryrun"
 SINK_DIR, SINK_JS = "/tmp/novascout_site_sink", "/tmp/novascout_site_smtp_sink.js"
 SCRATCH = tempfile.mkdtemp(prefix="novascout-site-dryrun-")
 OPERATOR = "operator@dryrun.invalid"

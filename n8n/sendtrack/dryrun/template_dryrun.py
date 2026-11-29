@@ -75,10 +75,10 @@ DRAFTING = os.path.join(SENDTRACK, "..", "drafting")
 REPO = os.path.abspath(os.path.join(SENDTRACK, "..", ".."))
 MIGRATIONS = [os.path.join(REPO, "postgres", "migrations", m)
               for m in ("020_template_outreach.sql", "021_send_brake.sql", "022_hard_bounces.sql", "025_niches.sql")]
-N8N = "nova-scout-n8n-1"
-PG = "nova-scout-postgres-1"
-PGUSER = "novascout"
-REAL, BASE, DRY = "novascout", "novascout_dryrun_base", "novascout_dryrun"
+N8N = os.environ.get("NOVASCOUT_N8N_CONTAINER", "nova-scout-n8n-1")
+PG = os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1")
+PGUSER = os.environ.get("NOVASCOUT_PG_USER", "novascout")
+REAL, BASE, DRY = os.environ.get("NOVASCOUT_PG_DB", "novascout"), "novascout_dryrun_base", "novascout_dryrun"
 SINK_DIR, SINK_JS = "/tmp/novascout_tpl_sink", "/tmp/novascout_tpl_smtp_sink.js"
 SCRATCH = tempfile.mkdtemp(prefix="novascout-template-dryrun-")
 KEEP = "--keep" in sys.argv

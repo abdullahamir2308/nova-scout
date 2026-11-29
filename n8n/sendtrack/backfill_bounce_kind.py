@@ -31,8 +31,8 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKFLOW = os.path.join(HERE, "..", "workflows", "mailbox-watch.json")
-PG = "nova-scout-postgres-1"
-PGUSER = "novascout"
+PG = os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1")
+PGUSER = os.environ.get("NOVASCOUT_PG_USER", "novascout")
 
 
 def psql(db, sql):
@@ -105,7 +105,7 @@ def apply_sql(rows, kinds):
 
 
 def main(argv):
-    db = "novascout"
+    db = os.environ.get("NOVASCOUT_PG_DB", "novascout")
     if "--db" in argv:
         db = argv[argv.index("--db") + 1]
     rows = pending(db)

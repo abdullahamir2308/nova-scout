@@ -21,6 +21,7 @@ Contact Lookup, Drafting - Research Sites. The rules on the way in:
 One statement, one transaction, idempotent: running it twice writes nothing the
 second time.
 """
+import os
 import argparse
 import collections
 import json
@@ -92,7 +93,7 @@ def rows_from(verified):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("verified")
-    ap.add_argument("--db", default="novascout")
+    ap.add_argument("--db", default=os.environ.get("NOVASCOUT_PG_DB", "novascout"))
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--limit", type=int, default=0)
     a = ap.parse_args()
@@ -104,7 +105,7 @@ def main():
     payload = "$nsjson$" + json.dumps(rows, ensure_ascii=False) + "$nsjson$"
     assert "$nsjson$" not in json.dumps(rows, ensure_ascii=False)
     script = "BEGIN;\n" + SQL % {"payload": payload} + ("COMMIT;\n" if a.apply else "ROLLBACK;\n")
-    res = subprocess.run(["docker", "exec", "-i", "nova-scout-postgres-1", "psql", "-U", "novascout", "-d", a.db,
+    res = subprocess.run(["docker", "exec", "-i", os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1"), "psql", "-U", os.environ.get("NOVASCOUT_PG_USER", "novascout"), "-d", a.db,
                           "-At", "-v", "ON_ERROR_STOP=1"], input=script, capture_output=True, text=True, encoding="utf-8")
     if res.returncode:
         sys.exit(res.stderr)

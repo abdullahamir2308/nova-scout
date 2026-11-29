@@ -34,12 +34,13 @@ fact, "in Phase II" for a single phase), so the 30 were put back to 'drafted'
 at 22:29 UTC. --apply now also requires the published Drafting to carry that
 amendment (FIX_MARKER), so none of them is drafted in the superseded wording.
 """
+import os
 import json
 import subprocess
 import sys
 
-PG = "nova-scout-postgres-1"
-PGUSER = "novascout"
+PG = os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1")
+PGUSER = os.environ.get("NOVASCOUT_PG_USER", "novascout")
 RETIRED_MARK = "retired 2026-10-19: replaced by the fixed template (Section 9, Workflow 4)"
 # The node the template build carries and the composing build does not.
 TEMPLATE_NODE = "Build First Touch"
@@ -125,10 +126,10 @@ def template_drafting_published():
 
 
 def preview():
-    retire = rows("novascout", """SELECT d.id, d.lead_id, d.status, d.variant FROM drafts d
+    retire = rows(os.environ.get("NOVASCOUT_PG_DB", "novascout"), """SELECT d.id, d.lead_id, d.status, d.variant FROM drafts d
                                    WHERE %s AND %s ORDER BY d.id""" % (LIVE_AI_FIRST_TOUCH,
                                                                        NEVER_EMAILED % {"lead": "d.lead_id"}))
-    marked = rows("novascout", """SELECT DISTINCT d.lead_id, l.status FROM drafts d JOIN leads l ON l.id = d.lead_id
+    marked = rows(os.environ.get("NOVASCOUT_PG_DB", "novascout"), """SELECT DISTINCT d.lead_id, l.status FROM drafts d JOIN leads l ON l.id = d.lead_id
                                    WHERE d.status = 'rejected' AND position('%s' IN coalesce(d.hold_reason, '')) > 0
                                    ORDER BY 1""" % RETIRED_MARK)
     return retire, marked
@@ -154,9 +155,9 @@ def main():
         if not ok:
             raise SystemExit("REFUSED: %s. Nothing was changed." % why)
         print(why)
-        out = psql("novascout", "BEGIN;\n" + RETIRE_SQL + "\n" + REQUEUE_SQL + "\nCOMMIT;\n")
+        out = psql(os.environ.get("NOVASCOUT_PG_DB", "novascout"), "BEGIN;\n" + RETIRE_SQL + "\n" + REQUEUE_SQL + "\nCOMMIT;\n")
     else:
-        out = psql("novascout", "BEGIN;\n" + RETIRE_SQL + "\nCOMMIT;\n")
+        out = psql(os.environ.get("NOVASCOUT_PG_DB", "novascout"), "BEGIN;\n" + RETIRE_SQL + "\nCOMMIT;\n")
     print(out.strip() or "(no rows changed)")
 
 
