@@ -215,7 +215,10 @@ SELECT r.rolname || ':' || string_agg(d.datname, ',' ORDER BY d.datname)
         self.assertNotIn("ops-drya@dryrun.invalid", p.stdout)
         niches = val("db_drya", "SELECT code || '|' || sender_name || '|' || sender_title || '|' || "
                                 "(templates::text ~ '(Abdullah|Amitrix)') FROM niches ORDER BY code").splitlines()
-        self.assertEqual(niches, ["cro|Dana Tester|Head of Testing, Dry A Ltd|false",
+        # `accounts` is W6's b2b niche (migration 052): unconfigured on a clinical tenant, and still carries no
+        # amitrix identity.
+        self.assertEqual(niches, ["accounts|(not configured)|(not configured)|false",
+                                  "cro|Dana Tester|Head of Testing, Dry A Ltd|false",
                                   "research_site|Dana Tester|Software Engineer, Dry A Ltd|false"])
         stamp = val("db_drya", "SELECT max(updated_at) FROM settings")
         self.assertEqual(self.sync("--tenant", "drya").returncode, 0)
