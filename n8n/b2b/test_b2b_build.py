@@ -103,6 +103,13 @@ def main():
                  for iv in n["parameters"]["rule"]["interval"]]
         check("every schedule is a 30-minute interval", sched and all(iv == {"field": "minutes", "minutesInterval": 30}
                                                                     for iv in sched), sched)
+        # W7: W4's GPU gate, first after the trigger, as in the clinical stages (CLOUD_PLAN section 5)
+        for f in ("enrichment.json", "scoring.json"):
+            w = wfs[f]
+            trig = [n["name"] for n in w["nodes"] if n["type"].endswith("scheduleTrigger")]
+            nxt = [e["node"] for b in w["connections"][trig[0]]["main"] for e in b] if len(trig) == 1 else []
+            check("%s: the GPU gate runs first after the trigger" % f,
+                  nxt == ["GPU Gate Settings"] and "GPU Offline: Batch Skipped" in {n["name"] for n in w["nodes"]}, nxt)
         alltext = "\n".join(files.values())
         check("no model API, no Anthropic credential", "api.anthropic.com" not in alltext and "anthropicApi" not in alltext)
 

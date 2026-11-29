@@ -116,6 +116,22 @@ def ollama_node(name, schema, url, temperature, num_predict, pos, notes):
 # changes nothing. W7: replace the body with gate.py's nodes spliced between `feeder` and `ollama`.
 # =========================================================================================================
 def gpu_gate_hook(nodes, connections, feeder, ollama, tenant_ctx):
+    """W7: W4's gate, spliced where the clinical stages put it -- in front of the first node after the schedule
+    trigger, so a run with the PC's GPU unreachable ends before any batch is read (leads stay queued, success, no
+    retry loop; CLOUD_PLAN section 5). `feeder`/`ollama` name the call it protects; the stage follows from it.
+    The site is the build's (tenants.tenant.current()), the same one tenant_ctx["ollama_url"] came from."""
+    sys.path.insert(0, os.path.join(HERE, "..", "gpu_gate"))
+    import gate  # noqa: E402
+    stage = {"Ollama Extract": "enrichment", "Ollama Fit": "scoring"}[ollama]
+    names = {n["name"] for n in nodes}
+    assert feeder in names and ollama in names, (feeder, ollama)
+    triggers = [n["name"] for n in nodes if n["type"] == "n8n-nodes-base.scheduleTrigger"]
+    assert len(triggers) == 1, "%s: expected one schedule trigger, found %r" % (stage, triggers)
+    first = [e["node"] for branch in connections[triggers[0]]["main"] for e in branch]
+    assert len(first) == 1, "%s: the trigger feeds %r, expected one node" % (stage, first)
+    assert tenant_ctx["ollama_url"] == gate.ollama_endpoint("/api/generate"), \
+        "the gate would probe a different Ollama than the stage calls"
+    gate.splice(nodes, connections, before=first[0], stage=stage, pg_cred=B.PG_CRED)
     return nodes, connections
 # ============================================ end of the W4 hook =========================================
 
