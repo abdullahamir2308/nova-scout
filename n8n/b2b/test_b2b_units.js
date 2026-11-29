@@ -18,8 +18,14 @@ function check(label, actual, expected) {
   else { failed++; console.log('  FAIL ' + label + '\n         expected ' + e + '\n         actual   ' + a); }
 }
 
+// test_b2b_template_mutations.py runs this suite against a mutated template copy.
+function srcPath(file) {
+  if (file === 'code_b2b_template.js' && process.env.B2B_TEMPLATE_FILE) return process.env.B2B_TEMPLATE_FILE;
+  return path.join(HERE, file);
+}
+
 function lib(file, names, values) {
-  let src = fs.readFileSync(path.join(HERE, file), 'utf8');
+  let src = fs.readFileSync(srcPath(file), 'utf8');
   const at = src.indexOf('// Node body');
   if (at === -1) throw new Error(file + ' has no Node body marker');
   src = src.slice(0, at);
@@ -224,7 +230,7 @@ for (const f of ['htmlToText', 'get', 'homepageLadder', 'parseAbsolute', 'resolv
   check('code_b2b_fetch.js ' + f + '() is enrichment\'s', fnSource(b2bFetch, f) !== null && fnSource(b2bFetch, f) === fnSource(clinFetch, f), true);
 }
 const clinTpl = fs.readFileSync(path.join(HERE, '..', 'drafting', 'code_template.js'), 'utf8');
-const b2bTpl = fs.readFileSync(path.join(HERE, 'code_b2b_template.js'), 'utf8');
+const b2bTpl = fs.readFileSync(srcPath('code_b2b_template.js'), 'utf8');
 for (const f of ['isAcronym', 'titleWord', 'fixCaps', 'fixCapsPlain', 'cleanCompany', 'possessive', 'localPart', 'isRoleInbox',
   'addressIsPersons', 'firstName', 'addressing', 'greeting', 'holdTags', 'gate', 'withTags']) {
   check('code_b2b_template.js ' + f + '() is drafting\'s', fnSource(b2bTpl, f) !== null && fnSource(b2bTpl, f) === fnSource(clinTpl, f), true);

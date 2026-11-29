@@ -205,7 +205,8 @@ def bake(src, values, where):
 # The template
 # ---------------------------------------------------------------------------------------------------------
 
-TEMPLATE_FILE = os.path.join(HERE, "code_b2b_template.js")
+# B2B_TEMPLATE_FILE: test_b2b_template_mutations.py points the build at a mutated copy (never a tenant value).
+TEMPLATE_FILE = os.environ.get("B2B_TEMPLATE_FILE") or os.path.join(HERE, "code_b2b_template.js")
 WORDING_CONSTANTS = ["SUBJECT", "GREETING_NAMED", "GREETING_UNNAMED", "INTRO_LINE", "FACT_LINE_SITE",
                      "FACT_LINE_CATEGORY_CITY", "FACT_LINE_CITY", "FACT_LINE_CATEGORY", "FACT_LINE_COMPANY",
                      "SIGN_OFF_LINE", "FOLLOW_UP_1_LINE", "FOLLOW_UP_2_LINE", "QUOTE_HEADER"]
@@ -297,6 +298,12 @@ def _sample_cases():
                 cases.append({"kind": kind, "firstTouch": {"lead_id": 7, "company_name": "FitCo Logistics GmbH",
                               "domain": "fitco.example", "email": email, "contact_name": name, "facts": f,
                               "claims": claims}})
+    # Without a description or an ask there is no first touch at all.
+    for missing in ("description", "ask"):
+        cases.append({"kind": "no-" + missing, "expect_skip": True, "firstTouch": {
+            "lead_id": 9, "company_name": "FitCo", "domain": "fitco.example", "email": "jane.doe@fitco.example",
+            "contact_name": "Jane Doe", "facts": facts["company"],
+            "claims": [c for c in FIXTURE_CLAIMS if c["slot"] != missing]}})
     first = None
     for n in (1, 2):
         cases.append({"kind": "follow-up-%d" % n, "followUp": {
@@ -382,6 +389,10 @@ def check_template(ctx, src=None):
         if not r.get("ok"):
             raise AssertionError("rendering %s threw: %s" % (c["kind"], r.get("error")))
         d = r["r"]
+        if c.get("expect_skip"):
+            if d.get("ok"):
+                raise AssertionError("%s: a first touch was written without a library %s claim" % (c["kind"], c["kind"][3:]))
+            continue
         if "firstTouch" in c and not d.get("ok"):
             raise AssertionError("a first touch with a description and an ask was not written: %r" % d)
         body = d["body"]
