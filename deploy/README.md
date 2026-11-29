@@ -63,13 +63,27 @@ Containment is the root compose's: pinned images, every port `127.0.0.1` (only C
 python services read-only / uid 65534 / code mounted read-only / memory-limited, no port on the sidecars.
 `scoutdeploy/guard.py` refuses to write a compose file that breaks one of these (`scout.py guard --site S`).
 
-**What the dashboard service gets** (W5 changes its code, not the service): `SCOUT_SITE`, `SCOUT_TENANTS`
-(comma list), `TENANT_<ID>_DB_DASH_PASSWORD` for each tenant (role `t_<id>_dash`, database `db_<id>`),
-`NOVASCOUT_DASHBOARD_DB_HOST=postgres`, `NOVASCOUT_DASHBOARD_DB_PORT=5432`, `SCOUT_CONTROL_DB_HOST=postgres`,
-`SCOUT_CONTROL_DB_NAME=scout_control`, `SCOUT_CONTROL_DB_USER=scout_dash_auth`, `SCOUT_DASH_AUTH_DB_PASSWORD`,
-`SCOUT_DASHBOARD_SESSION_KEY`, and for tenant amitrix the legacy `NOVASCOUT_DASHBOARD_DB_PASSWORD` (= its
-dash password). Never an owner, superuser or mailbox password. `scout_dash_auth` can read `site_lock` and
-`tenants` (control migrations 001/002); W5's 010-019 grant it its own tables.
+**The dashboard service** is W5's tenants mode (`dashboard/README.md`, "The secret interface";
+`dashboard/build_dashboard.py` checks the `dashboard` block of `compose/base.yml` and of every rendered file).
+Environment: `SCOUT_DASHBOARD_MODE=tenants`, `SCOUT_SITE`, `SCOUT_DASHBOARD_DB_HOST=postgres`, `_DB_PORT=5432`,
+`SCOUT_DASH_SECRETS_FILE=/run/scout-dash/secrets.env`, and per site: cloud `SCOUT_DASHBOARD_TLS=1`,
+`SCOUT_DASHBOARD_TRUST_PROXY=1`, `SCOUT_DASHBOARD_ALLOWED_HOSTS=app.amitrixlabs.com` (the site's `domain`);
+pc `0`/`0`/none (the server's own `127.0.0.1:3001`); sim `0`/`0`/`127.0.0.1:13001,localhost:13001` (any site
+whose dashboard port is not 3001). Its **only** secrets are in one file, `state/<site>/dash/secrets.env`, mounted
+read-only (the directory, so a rewrite is seen; re-read per request, so a new tenant needs no restart):
+`SCOUT_DASH_AUTH_PASSWORD` (role `scout_dash_auth`), `SCOUT_DASHBOARD_SESSION_KEY` and one
+`TENANT_<ID>_DB_DASH_PASSWORD` per tenant on the site (role `t_<id>_dash`) -- nothing else (the server refuses
+the file whole otherwise). Those two base keys are not in `base.env` at all. On Linux the file is 644 in a 755
+directory inside the 700 `state/<site>/`: the container (uid 65534) sees only the mounted directory, no other
+host account can reach it. Logins: `python dashboard/manage_users.py add ... --port <site's postgres port>`.
+
+**The control DB** `scout_control` (owner role `scout_control`): `001`-`009` (W1: `site_lock`, `tenants`) are
+applied as the owner, `010`-`019` (W5: `dashboard_users`, `dashboard_sessions`, `login_attempts`, the
+attributes of `scout_dash_auth`) as the superuser, each once (`control_migrations`, sha256 over LF-normalised
+text). `scout_dash_auth` is created first with its password, then 010 sets the rest; it reads `site_lock` and
+its own three tables, nothing else. **A switch copies `dashboard_users`** from the old active site to the new one
+(its sessions there end); `take-over-pc` takes them from the backup's `scout_control.dump`. The lock and the
+registry are never copied: each site keeps its own.
 
 ## Secrets
 
@@ -78,7 +92,7 @@ Generated with `secrets.token_urlsafe(32)` on first need, never regenerated, len
 `_DB_DASH_PASSWORD`; the operator adds `_MAILBOX_PASSWORD`, `_OPERATOR_EMAIL`, optional `_APOLLO_KEY`,
 `_ANTHROPIC_API_KEY`, and optionally `_N8N_OWNER_EMAIL` (the n8n login; default `owner@<id>.scout.invalid`).
 `deploy/secrets/base*.env` gets `SCOUT_PG_SUPERUSER_PASSWORD`, `SCOUT_CONTROL_DB_PASSWORD`,
-`SCOUT_DASH_AUTH_DB_PASSWORD`, `SCOUT_DASHBOARD_SESSION_KEY`, `SCOUT_GRAFANA_ADMIN_PASSWORD` (on the PC an unset
+`SCOUT_DASH_AUTH_PASSWORD`, `SCOUT_DASHBOARD_SESSION_KEY`, `SCOUT_GRAFANA_ADMIN_PASSWORD` (on the PC an unset
 superuser / Grafana value falls back to the root `.env`). Alert mail (optional): `SCOUT_ALERT_TO`,
 `SCOUT_ALERT_FROM`, `SCOUT_ALERT_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `SCOUT_ALERT_TLS`
 (`starttls`|`ssl`|`none`). A dry tenant is refused a mailbox password; its SMTP is the sink.
@@ -158,4 +172,30 @@ schtasks /Create /TN "Scout monitor pc" /SC MINUTE /MO 5 /TR "python D:\projects
 `tests/test_static.py` (LF, `bash -n`/shellcheck, harden.sh's rules, Caddyfile validated by the pinned image)
 and `tests/test_sandbox_e2e.py` (the whole flow on a sandbox: prefix `w1t`, ports `127.0.0.1:21000-21999`, a
 dry tenant, stub workflows, the SMTP sink; removed afterwards; `SCOUT_DEPLOY_E2E=0` skips it, `KEEP=1` keeps
-it up, `VERBOSE_DEPLOY=1` prints every step).
+it up, `VERBOSE_DEPLOY=1` prints every step). The sandbox stands in for W2's `postgres/migrate.py` by applying
+migrations 001-033 itself (`tests/sandbox.py settings_table`); once W2 is merged, new-tenant runs the real one.
+
+## The two-site switching test (W7)
+
+On this PC, `sim` plays the cloud: `SCOUT_CLOUD_SITE=sim` makes it the PC's peer everywhere (`sites.role_peer`).
+With a `dry...` tenant whose `sites` lists `pc` and `sim` (never the live `amitrix`), and the live root stack
+left alone:
+
+```
+set SCOUT_CLOUD_SITE=sim
+python deploy\scout.py new-tenant drytest --site pc          # pc active (cloud.json exists:false)
+python deploy\scout.py cloud-up --site sim --dry-run         # sim up STANDBY, pc's backup restored, no SSH
+python deploy\scout.py switch-to-cloud                       # pc -> sim
+python deploy\scout.py switch-to-pc                          # sim -> pc
+python deploy\scout.py take-over-pc --force                  # sim's newest backup -> pc
+python deploy\scout.py status --site pc & python deploy\scout.py status --site sim
+```
+
+Proof that the two were never both active: each site's `scout_control.site_lock_history` (a trigger row per
+change, `logged_at` = `clock_timestamp()`); merge both by `logged_at` and replay -- `test_sandbox_e2e.py` step 6g
+does exactly that and also samples both locks and both n8n's sending workflows every 0.2 s during the switches.
+Caution: `pc`/`sim` with the committed site configs use the tenancy.md ports (pc's are the live stack's 5432 /
+3001 / 5678 while the live `nova-scout` project still holds them -- `generate` would collide). Until the live
+pipeline moves (W7, with the operator), run it as the sandbox does: `python deploy/tests/test_sandbox_e2e.py`
+with `KEEP=1`, or copy `tests/sandbox.py setup()`'s site overrides (`prefix`, `ports`) into a temp
+`SCOUT_SITES_DIR`.

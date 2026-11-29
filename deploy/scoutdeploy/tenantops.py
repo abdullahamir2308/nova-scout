@@ -186,8 +186,11 @@ def remove_tenant(site, tid, keep_files=False):
         sites.docker(site, ["network", "disconnect", "-f", net, c], check=False)
     stack.remove_network(site, net)
     if pg.ready():
-        pg.drop_db(names["data"])
-        pg.drop_db(names["n8n"])
+        # the databases and every copy a restore or a verify left beside them (<db>__prev, __incoming, __verify):
+        # the owner role cannot be dropped while it owns any of them
+        for db in [r[0] for r in pg.rows("SELECT datname FROM pg_database ORDER BY 1;")]:
+            if db.split("__", 1)[0] in (names["data"], names["n8n"]):
+                pg.drop_db(db)
         pg.drop_role(names["owner"])
         pg.drop_role(names["dash"])
         if pg.db_exists(control.CONTROL_DB):

@@ -140,7 +140,7 @@ def main():
         assert code == 303 and hdr.get("location") == "/" and cookie.startswith("scout_session="), (code, hdr)
         code, _, body = http_call(dash_port, "/api/data", cookie=cookie)
         site_a = json.loads(body)["site"]
-        assert code in (200, 503) and site_a == {"site": "pc", "state": "active", "standby": False, "text": ""}, \
+        assert code == 200 and site_a == {"site": "pc", "state": "active", "standby": False, "text": ""}, \
             (code, body[:300])
         assert http_call(dash_port, "/api/data")[0] == 401
         ok("1c dashboard (tenants mode, secrets file) on 127.0.0.1:%d: wrong password -> /login?e=bad; right one -> "
@@ -151,10 +151,12 @@ def main():
         def snapshot():
             st = common.state_dir("pc")
             files = {}
-            for f in sorted(os.listdir(st)):
-                if f != "monitor.json":
-                    p = os.path.join(st, f)
-                    files[f] = (hashlib.sha256(open(p, "rb").read()).hexdigest(), os.path.getmtime(p))
+            for dp, _, fs in os.walk(st):
+                for f in sorted(fs):
+                    if f != "monitor.json":
+                        p = os.path.join(dp, f)
+                        files[os.path.relpath(p, st)] = (hashlib.sha256(open(p, "rb").read()).hexdigest(),
+                                                         os.path.getmtime(p))
             sec = os.path.join(os.environ["SCOUT_TENANTS_DIR"], T, "secrets.env")
             return {
                 "containers": subprocess.run(["docker", "ps", "-a", "--filter", "name=^w1ta", "--format",
@@ -227,12 +229,14 @@ def main():
         assert r4["alert"] is None, r4
         mails = sink_log()[n0:]
         assert len(mails) == 2, mails
-        assert all(m["rcpt_to"] == ["operator@dryrun.invalid"] for m in mails), mails
+        assert all([r.strip("<>") for r in m["rcpt_to"]] == ["operator@dryrun.invalid"] for m in mails), mails
         subj = []
         for m in mails:
             raw = subprocess.run(["docker", "exec", sink_c, "cat", m["file"]], capture_output=True, text=True,
                                  env=dict(os.environ, MSYS_NO_PATHCONV="1")).stdout
-            subj.append([ln for ln in raw.splitlines() if ln.startswith("Subject:")][0])
+            import email
+            from email import policy
+            subj.append("Subject: " + str(email.message_from_string(raw, policy=policy.default)["Subject"]))
         assert "imap-health of tenant drytest is exited" in subj[0], subj
         assert subj[1].endswith("OK again"), subj
         ok("4 monitor: healthy -> stop %s -> 1 alert, a 2nd check sends none, restart -> 1 all-clear; the sink "
@@ -375,10 +379,10 @@ def main():
         # Every state transition the watcher saw, with its time; then the audit trail (site_lock_history, written
         # by a trigger inside the same transaction as each change) replayed in time order: never both active.
         prev = None
-        print("     watcher transitions (time, pc lock/sending-published, sim lock/sending-published):")
+        print("     watcher transitions (UTC, pc lock/sending-published, sim lock/sending-published):")
         for ts, a, b in samples:
             if (a, b) != prev:
-                print("       %s.%03d  pc %-7s %d   sim %-7s %d" % (time.strftime("%H:%M:%S", time.localtime(ts)),
+                print("       %s.%03d  pc %-7s %d   sim %-7s %d" % (time.strftime("%H:%M:%S", time.gmtime(ts)),
                                                                   int(ts * 1000) % 1000, a[0], a[1], b[0], b[1]))
                 prev = (a, b)
         rows = pa.rows("SELECT site, state, epoch, to_char(logged_at, 'HH24:MI:SS.MS'), extract(epoch FROM "
@@ -388,7 +392,7 @@ def main():
                     db="scout_control")
         rows = sorted(set(tuple(r) for r in rows), key=lambda r: float(r[4]))
         cur = {}
-        print("     site_lock_history, both sites, in time order:")
+        print("     site_lock_history (logged_at UTC), both sites, in time order:")
         for site_, st, ep, hhmmss, _, by in rows:
             cur[site_] = st
             both = cur.get("pc") == "active" and cur.get("sim") == "active"
@@ -405,13 +409,14 @@ def main():
         except common.DeployError:
             pass
         tenantops.remove_tenant("sim", T, keep_files=True)
-        assert not pb.db_exists("db_" + T) and not pb.db_exists("n8n_" + T)
+        dbs_left = [d[0] for d in pb.rows("SELECT datname FROM pg_database;")]
+        assert not [d for d in dbs_left if T in d], dbs_left      # the restores' __prev copies included
         assert pb.scalar("SELECT count(*) FROM pg_roles WHERE rolname LIKE 't\\_%s\\_%%';" % T) == "0"
         left = subprocess.run(["docker", "ps", "-a", "--filter", "name=w1tb-t-", "--format", "{{.Names}}"],
                               capture_output=True, text=True).stdout.split()
         assert left == [], left
         ok("7 remove-tenant: refused 'acmeco' (not dry); removed %s from sim: containers, volumes, network, "
-           "databases, roles, registry row" % T)
+           "databases (with the restores' __prev copies), roles, registry row" % T)
     except Exception:
         traceback.print_exc()
         print("\nFAILED after %d passing step(s)" % len(PASSED))
