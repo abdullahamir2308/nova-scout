@@ -98,10 +98,12 @@ function runner(title) {
 // code_cold_email.js's library half placed above a source, with the sender's
 // identity substituted throughout -- what build_workflow.py ships as Decide Send
 // and Decide Command (2026-10-28). Use as an extractFunctions `transform`.
-function withColdEmail(identity, nicheIdentities) {
+// `tenantKind` is Decide Send's baked __TENANT_KIND__ (W3): 'operator' (amitrix) unless a test says 'client'.
+function withColdEmail(identity, nicheIdentities, tenantKind) {
   const cold = fs.readFileSync(path.join(__dirname, 'code_cold_email.js'), 'utf8').split('// Node body')[0];
   return (s) => (cold + '\n' + s).split('__SENDER_IDENTITY__').join(JSON.stringify(identity))
-    .split('__NICHE_IDENTITIES__').join(JSON.stringify(nicheIdentities || {}));
+    .split('__NICHE_IDENTITIES__').join(JSON.stringify(nicheIdentities || {}))
+    .split('__TENANT_KIND__').join(JSON.stringify(tenantKind || 'operator'));
 }
 
 module.exports = { extractFunctions, runForEachItem, runOnceForAll, runner, withColdEmail, SANDBOX_MISSING };

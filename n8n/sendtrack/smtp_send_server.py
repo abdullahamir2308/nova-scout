@@ -64,11 +64,20 @@ PORT = 8766
 TIMEOUT_S = 60
 MAX_BODY = 256 * 1024
 
-MAILBOX = (os.environ.get("NOVASCOUT_MAILBOX_ADDRESS") or "").strip()
-PASSWORD = os.environ.get("NOVASCOUT_MAILBOX_PASSWORD") or ""
-SMTP_HOST = (os.environ.get("NOVASCOUT_SMTP_HOST") or "").strip()
-SMTP_PORT = int(os.environ.get("NOVASCOUT_SMTP_PORT") or 465)
-SENDER_NAME = (os.environ.get("NOVASCOUT_SENDER_NAME") or "").strip()
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mail_config  # noqa: E402  (this directory: one tenant's mailbox from the container env, W3)
+
+# One tenant's mailbox (docs/tenancy.md 5): the same env names for every tenant, filled per tenant by deploy/.
+# An unset NOVASCOUT_SMTP_HOST takes NOVASCOUT_ZOHO_REGION's Zoho default; with neither it stays empty and
+# nothing is sent. A `dry...` SCOUT_TENANT may only reach a loopback or sink host (REFUSAL otherwise).
+_CFG = mail_config.from_environ(os.environ)
+MAILBOX = _CFG["address"]
+PASSWORD = _CFG["password"]
+SMTP_HOST = _CFG["smtp_host"]
+SMTP_PORT = _CFG["smtp_port"]
+SENDER_NAME = _CFG["sender_name"]
+TENANT = _CFG["tenant"]
+REFUSAL = _CFG["refusal"]
 
 ADDRESS_RE = re.compile(r"^[^\s@<>(),;:\"']+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
 MESSAGE_ID_RE = re.compile(r"^<[^<>\s@]+@[^<>\s]+>$")
@@ -141,6 +150,10 @@ def send(req):
     to = msg["To"]
     out = {"accepted": [], "rejected": [], "messageId": msg["Message-ID"], "response": None, "error": None,
            "in_reply_to": msg.get("In-Reply-To"), "references": msg.get("References")}
+    if REFUSAL:
+        out["error"] = "refused before sending: " + REFUSAL
+        out["messageId"] = None
+        return out
     if not (SMTP_HOST and MAILBOX and PASSWORD):
         out["error"] = "refused before sending: SMTP host, mailbox or password is not configured"
         out["messageId"] = None
@@ -196,8 +209,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.split("?")[0] != "/health":
             self.send_error(404)
             return
-        self._json({"ok": bool(SMTP_HOST and MAILBOX and PASSWORD), "host": SMTP_HOST, "port": SMTP_PORT,
-                    "mailbox": MAILBOX, "at": datetime.now(timezone.utc).isoformat()})
+        self._json({"ok": bool(SMTP_HOST and MAILBOX and PASSWORD) and not REFUSAL, "host": SMTP_HOST,
+                    "port": SMTP_PORT, "mailbox": MAILBOX, "tenant": TENANT or None, "refusal": REFUSAL,
+                    "at": datetime.now(timezone.utc).isoformat()})
 
     def do_POST(self):
         if self.path.split("?")[0] != "/send":
@@ -232,9 +246,10 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     missing = [k for k, v in (("NOVASCOUT_SMTP_HOST", SMTP_HOST), ("NOVASCOUT_MAILBOX_ADDRESS", MAILBOX),
                               ("NOVASCOUT_MAILBOX_PASSWORD", PASSWORD)) if not v]
-    print("smtp-send listening on :%d -- %s:%d as %s%s" % (
-        PORT, SMTP_HOST or "?", SMTP_PORT, MAILBOX or "?",
-        "  MISSING " + ", ".join(missing) if missing else ""), flush=True)
+    print("smtp-send listening on :%d -- %s:%d as %s%s%s%s" % (
+        PORT, SMTP_HOST or "?", SMTP_PORT, MAILBOX or "?", " (tenant %s)" % TENANT if TENANT else "",
+        "  MISSING " + ", ".join(missing) if missing else "", "  REFUSING: " + REFUSAL if REFUSAL else ""),
+        flush=True)
     HTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 
 

@@ -39,7 +39,10 @@ PORT = 8765
 HOURS = 48
 MIN_INTERVAL_S = 60
 TIMEOUT_S = 120
-ENV_KEYS = ("NOVASCOUT_MAILBOX_ADDRESS", "NOVASCOUT_MAILBOX_PASSWORD", "NOVASCOUT_IMAP_HOST", "NOVASCOUT_IMAP_PORT")
+ENV_KEYS = ("NOVASCOUT_MAILBOX_ADDRESS", "NOVASCOUT_MAILBOX_PASSWORD", "NOVASCOUT_IMAP_HOST", "NOVASCOUT_IMAP_PORT",
+            # W3 (docs/tenancy.md 5): the tenant's Zoho region gives the IMAP host when NOVASCOUT_IMAP_HOST is
+            # unset, and a `dry...` SCOUT_TENANT may only reach a loopback or sink host (mail_config.py).
+            "NOVASCOUT_ZOHO_REGION", "SCOUT_TENANT")
 
 
 def _tail(text, n=1500):
@@ -151,9 +154,16 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     Handler.env_file = write_env_file(os.environ)
-    missing = [k for k in ENV_KEYS[:3] if not os.environ.get(k)]
-    print("imap-health listening on :%d -- credentials: %s" % (
-        PORT, "MISSING " + ", ".join(missing) if missing else "set"), flush=True)
+    sys.path.insert(0, HERE)
+    import mail_config  # this directory (W3)
+    cfg = mail_config.from_environ(os.environ)
+    missing = [k for k, v in (("NOVASCOUT_MAILBOX_ADDRESS", cfg["address"]), ("NOVASCOUT_MAILBOX_PASSWORD",
+                                                                             cfg["password"]),
+                              ("NOVASCOUT_IMAP_HOST or NOVASCOUT_ZOHO_REGION", cfg["imap_host"])) if not v]
+    print("imap-health listening on :%d -- %s:%d%s -- credentials: %s%s" % (
+        PORT, cfg["imap_host"] or "?", cfg["imap_port"], " (tenant %s)" % cfg["tenant"] if cfg["tenant"] else "",
+        "MISSING " + ", ".join(missing) if missing else "set",
+        "  REFUSING: " + cfg["refusal"] if cfg["refusal"] else ""), flush=True)
     HTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 
 

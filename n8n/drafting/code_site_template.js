@@ -194,7 +194,8 @@ function renderSiteFirstTouch(t) {
     addressing: addressing(t.email, contact),
     company: company,
     subject: siteSubjectLine(kind, company, t.facts),
-    body: lines.concat(SITE_SIGN_OFF).join('\n'),
+    // The tenant's opt-out line when it is on (withOptOut, code_template.js; docs/tenancy.md 8e).
+    body: withOptOut(lines.concat(SITE_SIGN_OFF).join('\n')),
     variant: 'template/' + arm + '/' + kind + '/' + addressing(t.email, contact),
   };
 }
@@ -216,7 +217,7 @@ function renderSiteFollowUp(f) {
     arm: arm,
     company: company,
     subject: 'Re: ' + str(f.first_subject).replace(/^(?:re:\s*)+/i, ''),
-    body: lines.concat(SITE_SIGN_OFF, ['', 'On ' + when + ', ' + SITE_SIGN_OFF[1] + ' wrote:', quoted]).join('\n'),
+    body: withOptOut(lines.concat(SITE_SIGN_OFF, ['', 'On ' + when + ', ' + SITE_SIGN_OFF[1] + ' wrote:', quoted]).join('\n')),
     variant: 'follow-up-' + n + '/template/' + arm,
   };
 }

@@ -184,6 +184,10 @@ def main():
         psql(SCRATCH, dump("--data-only", "-t", "niches", "-t", "hold_reason_classes"))
         psql(SCRATCH, mig)  # re-runnable on top of the live schema that already holds it
         psql(SCRATCH, FIXTURES)
+        # W3 (docs/tenancy.md 6): migration 040's keys, and this scratch site is the active one.
+        with open(os.path.join(REPO, "postgres", "migrations", "040_tenant_send_settings.sql"), encoding="utf-8") as fh:
+            psql(SCRATCH, fh.read() + "\nINSERT INTO settings (key, value) VALUES ('site_state', 'active') "
+                                      "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;")
 
         print("\n1-3. the grid, psql, an INSERT, an EDIT: refused, saying why")
         e = refused("UPDATE drafts SET status = 'approved' WHERE id = 10;")

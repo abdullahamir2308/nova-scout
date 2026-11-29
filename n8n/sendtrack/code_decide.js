@@ -270,6 +270,67 @@ function identityFor(c) {
   return Object.prototype.hasOwnProperty.call(NICHE_IDENTITIES, n) ? NICHE_IDENTITIES[n] : SENDER_IDENTITY;
 }
 
+// ---------------------------------------------------------------------------
+// Tenancy (docs/tenancy.md sections 5, 6 and 8e; W3, 2026-11-28)
+// ---------------------------------------------------------------------------
+
+// The tenant this build is for: 'operator' (amitrix) or 'client', substituted
+// at build time from tenants/<id>/tenant.json. A client's every body must end
+// with the opt-out line, whatever the settings table says.
+const TENANT_KIND = __TENANT_KIND__;
+
+// The site lock, belt and braces (section 6): deploy/ writes settings.site_state
+// into every tenant database. Only 'active' sends; a missing row is not active.
+const SITE_STATE_ACTIVE = 'active';
+
+// The opt-out rule for this tick, from Load Send State's settings: required for
+// a client tenant (baked or in settings.tenant_kind) or whenever
+// settings.opt_out_enabled is 'true'; the line is settings.opt_out_text.
+function optOutRule(state) {
+  const required = TENANT_KIND === 'client' || str(state.tenant_kind) === 'client' ||
+    str(state.opt_out_enabled) === 'true';
+  return { required: required, text: required ? str(state.opt_out_text) : '' };
+}
+
+// Why a body breaks the opt-out rule, or null. The line is the LAST line,
+// exactly settings.opt_out_text, and appears once as a whole line (section 8e:
+// body.rstrip() + blank line + text). Templates add it; Send never does.
+function optOutProblem(body, rule) {
+  if (!rule || !rule.required) return null;
+  if (!rule.text) return 'opt-out-text-unset';
+  const lines = normaliseBody(body).split('\n');
+  if (lines[lines.length - 1] !== rule.text) return 'opt-out-line-not-last';
+  if (lines.filter(function (ln) { return ln === rule.text; }).length !== 1) return 'opt-out-line-repeated';
+  if (lines.length < 3 || lines[lines.length - 2] !== '') return 'opt-out-line-not-separated';
+  return null;
+}
+
+// settings.warmup_start (section 5): NULL/absent = the warm-up counts from this
+// mailbox's first external send, as it always has; a 'YYYY-MM-DD' sender-day
+// pins it (amitrix: 2026-09-15, the day its first external send went). Anything
+// else stops the tick -- a ceiling computed from a misread date is no ceiling.
+function warmupStartSetting(state) {
+  const v = str(state.warmup_start);
+  if (!v) return { day: null, problem: null };
+  const t = Date.parse(v + 'T00:00:00Z');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(t) || new Date(t).toISOString().slice(0, 10) !== v) {
+    return { day: null, problem: 'settings.warmup_start ' + JSON.stringify(v) + ' is not a YYYY-MM-DD date' };
+  }
+  return { day: v, problem: null };
+}
+
+// settings.daily_cap (section 5): a whole number >= 1 that can lower the
+// ceiling, never raise it above Section 5's last row (50). Absent = no extra cap.
+function dailyCapSetting(state) {
+  const v = str(state.daily_cap);
+  const top = WARMUP[WARMUP.length - 1][1];
+  if (!v) return { cap: top, problem: null };
+  if (!/^\d+$/.test(v) || Number(v) < 1) {
+    return { cap: null, problem: 'settings.daily_cap ' + JSON.stringify(v) + ' is not a whole number of at least 1' };
+  }
+  return { cap: Math.min(Number(v), top), problem: null };
+}
+
 // The send queue's lanes (operator decision 2026-10-30): a niche's drafts are
 // one lane, and a lead in no niche (a Trialsites lead) is on the CRO path, so it
 // is in the CRO lane. Load Send State names the last cold send's lane the same
@@ -353,14 +414,19 @@ function warmupState(state, clock) {
   const dayStart = senderDayStart(today);
   const dayEnd = dayStart + MS_DAY;
   const first = ms(state.first_external_send_at);
+  // A pinned settings.warmup_start wins over the mirror's first send (section 5).
+  const pin = warmupStartSetting(state);
+  const cap = dailyCapSetting(state);
   let dayIndex = 0;
   let firstDay = null;
-  if (first !== null) {
-    firstDay = senderDay(first);
+  if (pin.day !== null) firstDay = pin.day;
+  else if (first !== null) firstDay = senderDay(first);
+  if (firstDay !== null) {
     dayIndex = Math.max(0, Math.round((senderDayStart(today) - senderDayStart(firstDay)) / MS_DAY));
   }
   const week = Math.floor(dayIndex / 7) + 1;
-  const ceiling = ceilingForWeek(week);
+  const weekCeiling = ceilingForWeek(week);
+  const ceiling = cap.cap === null ? 0 : Math.min(weekCeiling, cap.cap);
   const sends = (state.recent_sends || []).map(function (s) { return ms(s.at); }).filter(function (t) {
     return t !== null;
   });
@@ -368,9 +434,13 @@ function warmupState(state, clock) {
   return {
     history: first === null ? 'empty' : 'mirrored',
     first_send_day: firstDay,
+    start: pin.day !== null ? 'pinned' : (first === null ? 'not-started' : 'first-external-send'),
     sender_day: today,
     day_index: dayIndex,
     week: week,
+    week_ceiling: weekCeiling,
+    daily_cap: cap.cap,
+    setting_problems: [pin.problem, cap.problem].filter(Boolean),
     ceiling: ceiling,
     sent_today: sentToday,
     remaining: Math.max(0, ceiling - sentToday),
@@ -399,7 +469,8 @@ function localClock(country, t) {
 // Why this approved email draft may not be sent at all, or null if it may.
 // Business hours are NOT checked here -- an out-of-hours draft is eligible,
 // just not yet.
-function ineligibility(c) {
+// `rule` is optOutRule(state); without one (an older caller) nothing is required.
+function ineligibility(c, rule) {
   if (str(c.channel) !== 'email') {
     // Section 6: "LinkedIn sending is manual. Always. No exceptions." The query
     // already filters on channel, so reaching this line means the SQL changed.
@@ -444,6 +515,9 @@ function ineligibility(c) {
   // 2026-10-24: an EDIT that was really an instruction passed every other check.
   const shape = coldEmailProblem(asSenderIdentity(body, identityFor(c)));
   if (shape) return 'not-an-email:' + shape;
+  // docs/tenancy.md 8e: a client tenant's email ends with its opt-out line.
+  const optOut = optOutProblem(body, rule);
+  if (optOut) return optOut;
   if (countUrls(body) > MAX_URLS) return 'too-many-urls';
   if (!clockFor(c.country)) return 'unknown-country:' + str(c.country);
   return null;
@@ -489,6 +563,7 @@ function decide(state, rng) {
   const probability = Number(state.send_probability);
 
   const w = warmupState(state, clock);
+  const rule = optOutRule(state);
   const eligible = [];
   const excluded = [];
   const candidates = (state.candidates || []).slice().sort(function (a, b) {
@@ -496,7 +571,7 @@ function decide(state, rng) {
   });
   for (let i = 0; i < candidates.length; i++) {
     const c = candidates[i];
-    const why = ineligibility(c);
+    const why = ineligibility(c, rule);
     if (why) {
       excluded.push({ draft_id: c.draft_id, lead_id: c.lead_id, domain: c.domain, reason: why });
       continue;
@@ -530,15 +605,34 @@ function decide(state, rng) {
     return out;
   }
 
-  // 0. The safety brake (Section 9, Workflow 6). An open pause stops the tick
-  //    before anything else is weighed; the alert goes out whatever the reason.
+  // 0. The site lock (docs/tenancy.md section 6). A standby site, or a database
+  //    with no settings.site_state row, sends nothing -- not even the brake
+  //    alert: the active site sends that.
   const pauses = Array.isArray(state.pauses) ? state.pauses : [];
-  out.alert = brakeAlert(pauses, state.operator_email, clock);
+  const siteActive = str(state.site_state) === SITE_STATE_ACTIVE;
+  out.alert = brakeAlert(siteActive ? pauses : [], state.operator_email, clock);
+  if (!siteActive) {
+    return stop('site-not-active',
+      'settings.site_state is ' + (str(state.site_state) ? JSON.stringify(str(state.site_state)) : 'missing') +
+      ', not "active": this site is not the one that sends (docs/tenancy.md section 6).');
+  }
+
+  // 0b. The safety brake (Section 9, Workflow 6). An open pause stops the tick
+  //    before anything else is weighed; the alert goes out whatever the reason.
   if (pauses.length) {
     return stop('send-paused',
       'The safety brake is on: ' + pauses.map(function (p) {
         return (BRAKE_LABEL[p.reason] || p.reason) + ' -- ' + str(p.detail);
       }).join(' | ') + ' Clear send_pauses to resume.');
+  }
+
+  // 0c. The tenant's settings (docs/tenancy.md section 5) must be readable, and
+  //     a tenant whose emails need the opt-out line must have one to check.
+  if (w.setting_problems.length) return stop('bad-setting', w.setting_problems.join('; '));
+  if (rule.required && !rule.text) {
+    return stop('opt-out-text-unset',
+      'This tenant\'s emails must end with the opt-out line, but settings.opt_out_text is missing, so no body ' +
+      'can be checked (docs/tenancy.md 8e). Run the settings sync.');
   }
 
   // 1. Can the count be trusted at all? The ceiling is only as good as the Sent

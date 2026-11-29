@@ -162,6 +162,14 @@ function decide(state) {
     excluded: excluded,
     payload: null,
   };
+  // The site lock (docs/tenancy.md section 6): only the active site sends, and a
+  // database with no settings.site_state row is not active.
+  if (dStr(state.site_state) !== 'active') {
+    out.reason = 'site-not-active';
+    out.detail = 'settings.site_state is ' + (dStr(state.site_state) ? JSON.stringify(dStr(state.site_state)) : 'missing') +
+      ', not "active": this site is not the one that sends (docs/tenancy.md section 6).';
+    return out;
+  }
   if (!eligible.length) {
     out.reason = 'no-eligible-reply';
     out.detail = 'No approved reply draft passes the reply send checks.';

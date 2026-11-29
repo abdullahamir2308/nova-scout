@@ -39,6 +39,27 @@ const OPT_OUT_KEYWORDS = ['no', 'unsubscribe', 'remove', 'stop'];
 const OPT_OUT = "If this isn't relevant, reply 'no' and I won't follow up.";
 const OWN_DOMAIN = __OWN_DOMAIN__;
 
+// This tenant's own opt-out line (docs/tenancy.md 8e): the default text below,
+// which build_workflow.py replaces with tenant.json's opt_out.text when that
+// differs (the one line, exactly once).
+// A client's every email ends with it, so every reply quotes it; it is stripped
+// exactly like the retired sentence above, before any opt-out word is looked
+// for. Matched with any run of whitespace between its words, so a client that
+// re-wrapped the quoted line does not turn it into an opt-out. Then a bare "no",
+// "unsubscribe", "remove" or "stop" in what they wrote still opts out.
+const TENANT_OPT_OUT = "If this isn't relevant, reply 'no' and I won't email again.";
+const TENANT_OPT_OUT_RE = TENANT_OPT_OUT
+  ? new RegExp(TENANT_OPT_OUT.trim().split(/\s+/).map(function (w) {
+    return w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }).join('\\s+'), 'gi')
+  : null;
+
+function stripOptOutLines(text) {
+  let t = String(text).split(OPT_OUT).join(' ');
+  if (TENANT_OPT_OUT_RE) t = t.replace(TENANT_OPT_OUT_RE, ' ');
+  return t;
+}
+
 // The first-word "no" in the languages of Section 12's geographies: the person
 // following our instruction may not answer in English. Czech "ne" is left out
 // on purpose -- it opens ordinary Turkish questions ("Ne zaman...?", "when..."),
@@ -200,8 +221,7 @@ function freshText(text) {
     }
   }
   const kept = lines.slice(0, cut).filter(function (ln) { return !/^\s*>/.test(ln); });
-  return kept.join('\n')
-    .split(OPT_OUT).join(' ')
+  return stripOptOutLines(kept.join('\n'))
     .replace(/^\s*sent from my .*$/gim, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
