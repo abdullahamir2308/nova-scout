@@ -61,6 +61,9 @@ class N8n(object):
         return out["results"][1:] if login else out["results"]
 
     def owner_ready(self):
+        # /healthz answers before n8n has created its tables on a first start: no table yet = not ready.
+        if self.pg.scalar("SELECT to_regclass('public.\"user\"') IS NOT NULL;", db=self.db) != "t":
+            return False
         return self.pg.scalar("SELECT count(*) FROM \"user\" WHERE \"roleSlug\" = 'global:owner' AND password IS "
                               "NOT NULL;", db=self.db) not in (None, "0")
 
