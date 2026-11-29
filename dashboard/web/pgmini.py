@@ -5,9 +5,14 @@ Why this exists. The page's server runs in the same kind of container as the ima
 driver. Rather than build an image around a pip package, this file speaks the one small part of the protocol the
 page needs: log in as a role with a SCRAM-SHA-256 password, send plain SELECT texts, read text results back.
 
+Parameters (multi-tenant dashboard, 2026-11-28): query(sql, params) sends the statement through the extended
+protocol (Parse / Bind / Describe / Execute / Sync, unnamed statement and portal), so a value that came with a
+request -- an e-mail address, a session token's hash, a client address -- travels as a bound parameter and is
+never part of the SQL text. query(sql) without params is the simple protocol, exactly as before.
+
 What it will not do: any other authentication (cleartext and md5 are refused even if the server asks, so a
 fake server cannot extract the password), TLS (the connection is on the compose network, like Grafana's),
-prepared statements, COPY. The server's signature is verified, so a server that does not know the password's
+named prepared statements, COPY. The server's signature is verified, so a server that does not know the password's
 verifier cannot pass for Postgres. The password is used as-is (no SASLprep); the generated one is ASCII.
 
 scram_final() is pinned to the RFC 7677 test vector in test_server.py.
@@ -18,6 +23,16 @@ import hmac
 import os
 import socket
 import struct
+
+
+def _frame(kind, payload=b""):
+    return kind + struct.pack("!I", len(payload) + 4) + payload
+
+
+def _status(payload):
+    """A ParameterStatus payload -> (name, value)."""
+    parts = payload.split(b"\0")
+    return parts[0].decode("utf-8", "replace"), (parts[1] if len(parts) > 1 else b"").decode("utf-8", "replace")
 
 
 class PGError(Exception):
@@ -69,6 +84,7 @@ class Connection:
     def __init__(self, host, port, user, password, database, timeout=20, application="nova-dashboard-page", sock=None):
         self.sock = sock or socket.create_connection((host, port), timeout)      # `sock`: for the tests' fake server
         self.sock.settimeout(timeout)
+        self.parameters = {}        # the server's ParameterStatus reports: session_authorization, server_version...
         try:
             self._login(user, password, database, application)
         except BaseException:
@@ -138,12 +154,31 @@ class Connection:
                     raise PGError("the server asked for an authentication this client refuses (code %d)" % code)
             elif kind == b"Z":                                  # ReadyForQuery
                 return
-            # S (parameter status), K (backend key), N (notice): nothing to do
+            elif kind == b"S":                                  # ParameterStatus
+                name, value = _status(payload)
+                self.parameters[name] = value
+            # K (backend key), N (notice): nothing to do
 
     # -- queries ------------------------------------------------------------------------------------------
-    def query(self, sql):
-        """One statement -> a list of dicts keyed by column name (the last result set if the text holds several)."""
-        self._send(b"Q", sql.encode("utf-8") + b"\0")
+    def query(self, sql, params=None):
+        """One statement -> a list of dicts keyed by column name (the last result set if the text holds several).
+
+        With `params` (a list or tuple) the statement goes through the extended protocol: $1, $2, ... are bound
+        to the values, sent as text (None = NULL); the SQL text never carries them, and it must be one statement."""
+        if params is None:
+            self._send(b"Q", sql.encode("utf-8") + b"\0")
+        else:
+            bind = b"\0\0" + struct.pack("!HH", 0, len(params))     # portal "", statement "", all parameters text
+            for v in params:
+                if v is None:
+                    bind += struct.pack("!i", -1)
+                else:
+                    raw = (v if isinstance(v, str) else str(v)).encode("utf-8")
+                    bind += struct.pack("!i", len(raw)) + raw
+            bind += struct.pack("!H", 0)                            # every result column as text
+            self.sock.sendall(_frame(b"P", b"\0" + sql.encode("utf-8") + b"\0" + struct.pack("!H", 0))
+                              + _frame(b"B", bind) + _frame(b"D", b"P\0")
+                              + _frame(b"E", b"\0" + struct.pack("!I", 0)) + _frame(b"S"))
         names, oids, rows, error = [], [], [], None
         while True:
             kind, payload = self._recv()
@@ -169,6 +204,9 @@ class Connection:
                 rows.append(row)
             elif kind == b"E":
                 error = self._error(payload)
+            elif kind == b"S":
+                name, value = _status(payload)
+                self.parameters[name] = value
             elif kind == b"Z":
                 if error:
                     raise error
