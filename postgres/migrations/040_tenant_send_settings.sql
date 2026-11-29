@@ -29,12 +29,17 @@ BEGIN
   IF def IS NULL THEN
     RAISE EXCEPTION 'settings has no settings_key_check (migrations 008/014/019 not applied?)';
   END IF;
+  -- The keys as Postgres renders the constraint: `key = ANY (ARRAY['a'::text, 'b'::text])` (how an IN list is
+  -- stored, and how this migration writes it), or a '{a,b}' array literal should someone have written one.
   SELECT array_agg(DISTINCT k ORDER BY k) INTO keys
     FROM (SELECT (regexp_matches(def, '''([a-z_]+)''', 'g'))[1] AS k
+          UNION SELECT (regexp_matches(def, '[{,]([a-z_]+)(?=[,}])', 'g'))[1]
           UNION SELECT unnest(want)) s;
-  IF NOT keys @> want THEN
-    RAISE EXCEPTION 'could not widen settings_key_check: %', def;
+  IF NOT keys @> want OR coalesce(array_length(keys, 1), 0) <= array_length(want, 1) THEN
+    -- Never narrow: the constraint held at least one key (operator_email, migration 008) before this ran.
+    RAISE EXCEPTION 'could not read the keys of settings_key_check, refusing to rewrite it: %', def;
   END IF;
   EXECUTE 'ALTER TABLE settings DROP CONSTRAINT settings_key_check';
-  EXECUTE format('ALTER TABLE settings ADD CONSTRAINT settings_key_check CHECK (key = ANY (%L::text[]))', keys);
+  EXECUTE format('ALTER TABLE settings ADD CONSTRAINT settings_key_check CHECK (key IN (%s))',
+                 (SELECT string_agg(quote_literal(k), ', ' ORDER BY k) FROM unnest(keys) k));
 END $$;
