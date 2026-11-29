@@ -233,8 +233,14 @@ def main():
 
     print("\nclinical output")
     check("n8n/workflows/*.json byte-identical before and after every build here", shipped_hashes() == before)
-    g = subprocess.run(["git", "-C", REPO, "status", "--porcelain", "--", "n8n/workflows"], capture_output=True, text=True)
-    check("n8n/workflows/*.json match git HEAD", g.returncode == 0 and g.stdout.strip() == "", g.stdout)
+    # Content, not line endings: core.autocrlf=true checks the files out CRLF and the stage builders (which
+    # run_tests.py runs first) write LF, so `git status` lists them although not a byte of content changed.
+    g = subprocess.run(["git", "-C", REPO, "diff", "--ignore-cr-at-eol", "--stat", "HEAD", "--", "n8n/workflows"],
+                       capture_output=True, text=True)
+    u = subprocess.run(["git", "-C", REPO, "ls-files", "--others", "--exclude-standard", "--", "n8n/workflows"],
+                       capture_output=True, text=True)
+    check("n8n/workflows/*.json match git HEAD (content; no new file)",
+          g.returncode == 0 and not g.stdout.strip() and not u.stdout.strip(), g.stdout + u.stdout)
 
     print("\n%d passed, %d failed" % (PASSES[0], len(FAILS)))
     sys.exit(1 if FAILS else 0)
