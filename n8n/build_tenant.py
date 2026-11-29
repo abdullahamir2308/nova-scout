@@ -45,6 +45,8 @@ SENDTRACK = ("n8n/sendtrack/build_workflow.py", {
     "daily-digest.json": "digest0001"})
 SITE_LANE = ("n8n/drafting/build_sites_workflows.py", {"drafting-sites.json": "draftingSites01",
                                                         "follow-ups-sites.json": "followupSites01"})
+# W4: the "turn the PC on" nudge (gpunudge01, SENDING_SET) -- every tenant, either market.
+GPU_NUDGE = ("n8n/gpu_gate/build_workflow.py", {"gpu-nudge.json": "gpunudge01"})
 B2B = "n8n/b2b/build_workflow.py"
 B2B_IDS = ("ingestCsv01", "ingestOverture01", "enrichment01", "scoring0001", "drafting0001")
 CLINICAL_ONLY = ("draftingSites01", "followupSites01", "ingestionIchgcp01", "trialsites0001")
@@ -52,14 +54,14 @@ CLINICAL_ONLY = ("draftingSites01", "followupSites01", "ingestionIchgcp01", "tri
 # Per-stage output overrides the stage builds honour; a tenant build must not inherit one from the shell.
 STAGE_OUT_VARS = ("CONTACTS_OUT", "DRAFTING_OUT", "ENRICHMENT_OUT", "INGESTION_OUT", "SCORING_OUT", "SITES_OUT",
                   "SENDTRACK_OUT", "DRAFTING_SITES_OUT", "FOLLOWUPS_SITES_OUT", "SENDTRACK_VARIANTS_OUT",
-                  "SENDTRACK_DRYRUN_NOW", "SENDTRACK_FIXTURES")
+                  "SENDTRACK_DRYRUN_NOW", "SENDTRACK_FIXTURES", "GPUNUDGE_OUT")
 
 
 def plan(doc):
     """[(builder, {file: id} or None for "whatever it writes")], and the notes to print."""
     notes = []
     if doc["market"] == "clinical":
-        return [INGESTION, SITES, ENRICHMENT, SCORING, CONTACTS, DRAFTING, SENDTRACK, SITE_LANE], notes
+        return [INGESTION, SITES, ENRICHMENT, SCORING, CONTACTS, DRAFTING, SENDTRACK, SITE_LANE, GPU_NUDGE], notes
     steps = []
     if os.path.isfile(os.path.join(REPO, B2B)):
         steps.append((B2B, None))
@@ -67,7 +69,7 @@ def plan(doc):
         notes.append("SKIPPED %s: %s does not exist yet (W6) -- this set has no ingestion, enrichment, scoring or "
                      "drafting workflow" % (", ".join(B2B_IDS), B2B))
     notes.append("not built for market b2b (clinical only): %s" % ", ".join(CLINICAL_ONLY))
-    steps += [CONTACTS, SENDTRACK]
+    steps += [CONTACTS, SENDTRACK, GPU_NUDGE]
     return steps, notes
 
 

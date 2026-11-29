@@ -112,6 +112,23 @@ function heldCounts(held) {
   });
 }
 
+// W4 (docs/CLOUD_PLAN.md section 5): "N leads waiting for the GPU" -- the leads
+// Enrichment and Scoring would process (n8n/gpu_gate/gate.py's backlog query;
+// the GPU nudge counts the same ones). In cloud mode those stages run only while
+// the PC's Ollama answers over WireGuard, so this is how the operator sees the
+// queue building up while the PC is off.
+function gpuLine(b, z) {
+  const g = b && typeof b === 'object' ? b : {};
+  const n = Number(g.waiting) || 0;
+  let s = 'GPU: ' + n + ' lead' + (n === 1 ? '' : 's') + ' waiting for the GPU';
+  if (n) {
+    s += ' (' + (Number(g.to_enrich) || 0) + ' to enrich, ' + (Number(g.to_score) || 0) + ' to score';
+    if (g.oldest_since) s += '; oldest waiting since ' + local(g.oldest_since, z);
+    s += ')';
+  }
+  return s + '.';
+}
+
 function zoneLabel() {
   return SENDER_ZONE === 'Asia/Karachi' ? 'PKT' : SENDER_ZONE;
 }
@@ -140,6 +157,7 @@ function buildDigest(row, cfg) {
     'Covers ' + local(row.covers_from, z) + ' to ' + local(row.covers_to, z) + '.',
     'Auto-approval of email drafts: ' + (row.auto_approve_email === true ? 'ON' : 'OFF') +
       ' (settings.auto_approve_email).',
+    gpuLine(row.gpu_backlog, z),
     '',
     'AUTO-APPROVED (' + autoApproved.length + ') -- no person read these. Each goes out in its recipient\'s',
     'business hours; reject it in the review queue to stop it.',

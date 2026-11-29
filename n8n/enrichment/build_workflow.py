@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -29,6 +30,14 @@ OUT = _tenant.build_out_file(TENANT_ID, SITE, "enrichment.json", os.environ.get(
 # WireGuard.
 OLLAMA_URL = _tenant.ollama_base_url(SITE) + "/api/generate"
 # --- end tenancy ------------------------------------------------------------------------------------------
+# --- W4 GPU gate (n8n/gpu_gate/gate.py; docs/CLOUD_PLAN.md section 5) -------------------------------------
+# Next to this stage, or -- for a test that builds a copy of this directory in a temp dir -- under the
+# directory the build was started from.
+sys.path.insert(0, next(d for d in (os.path.join(HERE, "..", "gpu_gate"), os.path.join(os.getcwd(), "..", "gpu_gate"),
+                                    os.path.join(os.getcwd(), "n8n", "gpu_gate"))
+                        if os.path.isfile(os.path.join(d, "gate.py"))))
+import gate as gpu_gate  # noqa: E402
+# --- end W4 -------------------------------------------------------------------------------------------------
 
 
 def js(name):
@@ -470,6 +479,12 @@ connections = {
     "Drop Failed Calls": {"main": [[{"node": "Write Enrichment & Advance", "type": "main", "index": 0}]]},
     "Record No Content": {"main": [[{"node": "Write Enrichment & Advance", "type": "main", "index": 0}]]},
 }
+
+# --- W4 GPU gate: before the batch is read, Ollama must answer GET /api/version within
+# settings.gpu_probe_timeout_s (default 3 s). If it does not, the batch is skipped: no lead leaves 'ingested',
+# the execution ends successfully, nothing retries (docs/CLOUD_PLAN.md section 5). ----------------------------
+gpu_gate.splice(nodes, connections, before="Config", stage="enrichment", pg_cred=PG_CRED, site=SITE)
+# --- end W4 -------------------------------------------------------------------------------------------------
 
 workflow = {
     "id": "enrichment01",

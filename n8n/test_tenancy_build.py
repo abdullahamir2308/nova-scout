@@ -200,7 +200,8 @@ class RuleT7(unittest.TestCase):
                             NOVASCOUT_SCRAPER_ROOT=os.path.join(t.dir, "leakcanary-scraper"), **CANARY_ENV)
             order =[os.path.normpath(os.path.join(REPO, s)) for s, _ in (
                 build_tenant.INGESTION, build_tenant.SITES, build_tenant.ENRICHMENT, build_tenant.SCORING,
-                build_tenant.CONTACTS, build_tenant.DRAFTING, build_tenant.SENDTRACK, build_tenant.SITE_LANE)]
+                build_tenant.CONTACTS, build_tenant.DRAFTING, build_tenant.SENDTRACK, build_tenant.SITE_LANE,
+                build_tenant.GPU_NUDGE)]
             for i, script in enumerate(order):
                 spy_out = os.path.join(t.dir, "spy%d.json" % i)
                 p = run_stage(script, env, spy_out)
@@ -209,7 +210,7 @@ class RuleT7(unittest.TestCase):
                 self.assertEqual(seen["env"], [], "%s read %r for tenant drytest (rule T7)" % (script, seen["env"]))
                 self.assertEqual(seen["files"], [], "%s opened %r for tenant drytest" % (script, seen["files"]))
             files = sorted(glob.glob(os.path.join(out, "*.json")))
-            self.assertEqual(len(files), 15)
+            self.assertEqual(len(files), 16)
             doc = T.load_for_build("drytest")
             for f in files:
                 text = readtext(f)
@@ -218,7 +219,7 @@ class RuleT7(unittest.TestCase):
             send = readtext(os.path.join(out, "send.json"))
             self.assertIn('\\"Dana Tester\\" <dana@drytest.example>', send)
             self.assertIn("Dana Tester\\\\nHead of Testing, Drytest Ltd", send)
-            print("drytest: %d workflows, 8 builds, no NOVASCOUT_* read, no .env opened, no canary, no amitrix "
+            print("drytest: %d workflows, 9 builds, no NOVASCOUT_* read, no .env opened, no canary, no amitrix "
                   "identity" % len(files))
 
     def test_spy_sees_the_legacy_reads(self):
@@ -269,7 +270,9 @@ class Targets(unittest.TestCase):
                 got = norm(os.path.join(out, f)).decode("utf-8")
                 self.assertIn('"url": "http://10.77.0.2:11434/api/generate"', got)
                 self.assertNotIn("host.docker.internal", got)
-                self.assertEqual(got.replace("http://10.77.0.2:11434", "http://host.docker.internal:11434"),
+                # W4's GPU gate bakes the same address as {"host": ..., "port": ...}: the bare tunnel IP covers both.
+                self.assertEqual(got.replace("http://10.77.0.2:11434", "http://host.docker.internal:11434")
+                                    .replace("10.77.0.2", "host.docker.internal"),
                                  norm(os.path.join(REPO, "n8n", "workflows", f)).decode("utf-8"))
 
     def test_unsafe_identity_refused(self):
