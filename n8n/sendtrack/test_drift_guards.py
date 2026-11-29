@@ -81,6 +81,8 @@ def run_build(tmp, env_overrides=None):
     env["NOVASCOUT_DRAFTING_DIR"] = os.path.join(tmp, "drafting")
     env["SENDTRACK_OUT"] = os.path.join(tmp, "out")
     env["NOVASCOUT_SCRAPER_ROOT"] = tmp
+    # W3: the build reads the tenant's kind and opt-out line through the repo's tenants package (read-only).
+    env["SCOUT_REPO_ROOT"] = REPO
     # The real .env is out of every case unless a case brings its own file.
     env["NOVASCOUT_ENV_FILE"] = os.path.join(tmp, "no-such.env")
     env["NOVASCOUT_SENDER_NAME"] = FIXTURE_SENDER

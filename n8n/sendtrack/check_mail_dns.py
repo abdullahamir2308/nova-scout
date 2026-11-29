@@ -71,11 +71,23 @@ def rsa_bits(p):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--domain", default=(os.environ.get("NOVASCOUT_MAILBOX_ADDRESS", "").split("@")[-1] or "amitrixlabs.com"))
+    ap.add_argument("--domain")
+    ap.add_argument("--tenant", help="check this tenant's mailbox domain (tenants/<id>/tenant.json); W3")
     ap.add_argument("--selector", action="append")
     ap.add_argument("--expect-bits", type=int)
     a = ap.parse_args()
-    d, problems = a.domain, []
+    if a.domain:
+        d = a.domain
+    elif a.tenant:
+        # The tenant's own document, never the ambient NOVASCOUT_* of the operator's shell (rule T7).
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+        from tenants import tenant as tenant_api
+        tenant_api.validate_id(a.tenant)
+        with open(os.path.join(tenant_api.tenant_dir(a.tenant), "tenant.json"), encoding="utf-8") as fh:
+            d = json.load(fh)["mailbox"]["address"].split("@")[-1].lower()
+    else:
+        d = os.environ.get("NOVASCOUT_MAILBOX_ADDRESS", "").split("@")[-1] or "amitrixlabs.com"
+    problems = []
 
     def agree(name, got):
         if got["google"] != got["cloudflare"]:

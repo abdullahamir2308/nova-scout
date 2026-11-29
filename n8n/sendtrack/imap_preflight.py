@@ -49,6 +49,7 @@ SENDER_TZ = timezone(timedelta(hours=5), "PKT")
 
 IDS_JSON = None
 IDS_HOURS = 48
+TENANT = None
 _argv = sys.argv[1:]
 while _argv:
     _a = _argv.pop(0)
@@ -56,8 +57,13 @@ while _argv:
         IDS_JSON = _argv.pop(0)
     elif _a == "--ids-hours" and _argv:
         IDS_HOURS = int(_argv.pop(0))
+    elif _a == "--tenant" and _argv:
+        TENANT = _argv.pop(0)
     else:
-        raise SystemExit("usage: imap_preflight.py [--ids-json PATH [--ids-hours N]]")
+        raise SystemExit("usage: imap_preflight.py [--tenant ID] [--ids-json PATH [--ids-hours N]]")
+
+sys.path.insert(0, HERE)
+import mail_config  # noqa: E402  (this directory: one tenant's mailbox, W3)
 
 
 def load_env(path):
@@ -183,12 +189,43 @@ def fetch_headers(spec, fields, stage):
 
 # ---------------------------------------------------------------------------
 
-env = load_env(ENV_PATH)
-print("credentials in .env: " + ", ".join(
+def tenant_env(tenant_id):
+    """--tenant ID (W3): that tenant's mailbox from tenants/<id>/tenant.json and its secrets. Only `amitrix`
+    falls back to the root .env (tenants.tenant.secrets, rule T7); a `dry...` tenant is refused the real
+    mailbox password and any host but a loopback or sink (docs/tenancy.md 8f)."""
+    sys.path.insert(0, os.path.join(HERE, "..", ".."))
+    from tenants import tenant as tenant_api
+    doc = tenant_api.load(tenant_id)
+    sec = tenant_api.secrets(tenant_id)
+    vals = mail_config.container_env(doc, sec, "imap-health")
+    vals["NOVASCOUT_OPERATOR_EMAIL"] = doc.get("operator_email", "")
+    real = load_env(ENV_PATH).get("NOVASCOUT_MAILBOX_PASSWORD") if os.path.isfile(ENV_PATH) else None
+    why = mail_config.dry_refusal(tenant_id, mail_config.from_environ(vals), real_password=real)
+    if why:
+        print("\nIMAP CHECK: NOT RUN -- " + why)
+        sys.exit(2)
+    return vals, (doc.get("sending") or {}).get("warmup_start")
+
+
+WARMUP_PIN = None
+if TENANT:
+    env, WARMUP_PIN = tenant_env(TENANT)
+    where = "tenant %s" % TENANT
+else:
+    env = load_env(ENV_PATH)
+    where = ENV_PATH
+# An unset NOVASCOUT_IMAP_HOST takes the Zoho region's default (mail_config.py); explicit wins.
+_cfg = mail_config.from_environ(env)
+if _cfg["imap_host"]:
+    env["NOVASCOUT_IMAP_HOST"] = _cfg["imap_host"]
+if _cfg["refusal"]:
+    print("\nIMAP CHECK: NOT RUN -- " + _cfg["refusal"])
+    sys.exit(2)
+print("credentials in %s: " % ("tenant " + TENANT if TENANT else ".env") + ", ".join(
     "%s=%s" % (k, "set" if env.get(k) else "MISSING") for k in REQUIRED))
 missing = [k for k in REQUIRED if not env.get(k)]
 if missing:
-    print("\nIMAP CHECK: NOT RUN -- add %s to %s" % (", ".join(missing), ENV_PATH))
+    print("\nIMAP CHECK: NOT RUN -- add %s to %s" % (", ".join(missing), where))
     sys.exit(2)
 
 addr = env["NOVASCOUT_MAILBOX_ADDRESS"]
@@ -387,13 +424,17 @@ if not by_day_ext:
 
 days = sorted(by_day_ext)
 first = days[0]
-day_index = (today - first).days
+if WARMUP_PIN:
+    # sending.warmup_start pins the warm-up (docs/tenancy.md 5), as Decide Send's settings.warmup_start does.
+    print("Warm-up start pinned by tenant %s: %s (first external send in Sent: %s)" % (TENANT, WARMUP_PIN, first))
+    first = datetime.strptime(WARMUP_PIN, "%Y-%m-%d").date()
+day_index = max(0, (today - first).days)
 week = day_index // 7 + 1
 cap = ceiling_for(week, table)
 sent_today = by_day_ext.get(today, 0)
 gaps = [(b - a).days for a, b in zip(days, days[1:])]
-over = [(d, by_day_ext[d], ceiling_for((d - first).days // 7 + 1, table))
-        for d in days if by_day_ext[d] > ceiling_for((d - first).days // 7 + 1, table)]
+over = [(d, by_day_ext[d], ceiling_for(max(0, (d - first).days) // 7 + 1, table))
+        for d in days if by_day_ext[d] > ceiling_for(max(0, (d - first).days) // 7 + 1, table)]
 
 print("Warm-up:")
 print("  first external send   %s" % first.isoformat())

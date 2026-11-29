@@ -49,6 +49,9 @@ os.environ["NOVASCOUT_SENDER_NAME"] = "Abdullah Amir"
 os.environ["NOVASCOUT_SMTP_HOST"] = ""
 os.environ["NOVASCOUT_SMTP_PORT"] = "465"
 os.environ["NOVASCOUT_MAILBOX_PASSWORD"] = ""
+# W3: an unset host would otherwise take the Zoho region's default -- a REAL host. Blank the region too.
+os.environ["NOVASCOUT_ZOHO_REGION"] = ""
+os.environ["SCOUT_TENANT"] = ""
 
 import smtp_send_server as srv  # noqa: E402  (no side effects: main() is guarded)
 

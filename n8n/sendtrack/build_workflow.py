@@ -750,6 +750,13 @@ def with_iso(sql):
 
 BLOCKED_DOMAIN = ("EXISTS (SELECT 1 FROM blocklist b WHERE {d} = b.domain OR {d} LIKE '%.' || b.domain)")
 
+# W3 -- the site lock in every sending statement (docs/tenancy.md section 6): deploy/ writes
+# settings.site_state; Send, Follow-Ups (both), Send Reply, the Reply Assistant and the Daily Digest
+# act only while it is 'active'. No row is not active (fail closed).
+SITE_ACTIVE = "EXISTS (SELECT 1 FROM settings WHERE key = 'site_state' AND value = 'active')"
+# W3 -- the tenant settings Decide Send reads (docs/tenancy.md sections 5, 6, 8e).
+SEND_SETTING_KEYS = ("site_state", "tenant_kind", "opt_out_enabled", "opt_out_text", "daily_cap", "warmup_start")
+
 # The candidate row Decide Send sees for every approved email draft. Kept as a
 # list so the wiring guard knows exactly which fields exist.
 CANDIDATE_COLUMNS = [
@@ -851,6 +858,9 @@ SELECT __ISO_CLOCK__ AS clock,
           FROM send_pauses sp WHERE sp.cleared_at IS NULL) AS pauses,
        (SELECT send_brake_stats(clk.now, $4::int) FROM clk) AS brake,
        (SELECT value FROM settings WHERE key = 'operator_email') AS operator_email,
+       -- The tenant settings (docs/tenancy.md 5, 6, 8e): the site lock, the
+       -- opt-out rule, the daily cap and the warm-up start. NULL when unset.
+       __SEND_SETTINGS__
        -- Whose turn it is: the lane of the last cold send (a claim counts -- it
        -- may have gone out), NULL before the first one. Replies are not cold.
        (SELECT coalesce(lead_niche(e.raw_extraction, l.source), 'cro')
@@ -875,6 +885,8 @@ LOAD_STATE_SQL = (
     .replace("__ISO_M__", iso("m.sent_at"))
     .replace("__ISO_TRIPPED__", iso("sp.tripped_at"))
     .replace("__ISO_ALERTED__", iso("sp.alerted_at"))
+    .replace("__SEND_SETTINGS__", "\n       ".join(
+        "(SELECT value FROM settings WHERE key = '%s') AS %s," % (k, k) for k in SEND_SETTING_KEYS))
 )
 
 CLAIM_SQL = """-- Claim Send: the last line of defence, in one statement under one lock.
@@ -938,6 +950,7 @@ d AS (
      AND (d.variant LIKE 'follow-up-%'
           OR NOT EXISTS (SELECT 1 FROM outreach_log o WHERE o.lead_id = d.lead_id AND o.channel = 'email'))
      AND (SELECT count(*) FROM counted) < (p.p->>'ceiling')::int
+     AND __SITE_ACTIVE__   -- docs/tenancy.md 6: only the active site claims (a switch may flip it mid-tick)
      AND NOT EXISTS (SELECT 1 FROM send_pauses sp WHERE sp.cleared_at IS NULL)
      AND lead_held_source(d.lead_id) IS NULL
   RETURNING d.id, d.lead_id
@@ -959,12 +972,13 @@ SELECT (SELECT count(*) FROM d) = 1       AS claimed,
        (SELECT count(*) FROM counted)::int AS sent_today_before,
        (p.p->>'ceiling')::int              AS ceiling,
        -- Why a claim was refused, when it was this (migration 031); NULL otherwise.
-       lead_held_source((p.p->>'lead_id')::bigint) AS held_source
+       lead_held_source((p.p->>'lead_id')::bigint) AS held_source,
+       __SITE_ACTIVE__ AS site_active
   FROM p;""".replace(
     "__LEAD_BLOCKED__", BLOCKED_DOMAIN.format(d="lower(l.domain)")
 ).replace(
     "__RCPT_BLOCKED__", BLOCKED_DOMAIN.format(d="lower(split_part(c.email, '@', 2))")
-)
+).replace("__SITE_ACTIVE__", SITE_ACTIVE)
 
 CHECK_BRAKE_SQL = """-- Check Brake: the Send safety brake's latch (Section 9, Workflow 6; operator
 -- decision 2026-10-19; migration 021). "If bounces over the last N days exceed
@@ -1728,6 +1742,8 @@ q AS (
      AND NOT EXISTS (SELECT 1 FROM reply_approvals a WHERE a.inbound_message_id = i.message_id)
      AND NOT __LEAD_BLOCKED__
      AND NOT __FROM_BLOCKED__
+     -- docs/tenancy.md 6: a standby site drafts nothing (no model call, no code, no review email).
+     AND __SITE_ACTIVE__
    ORDER BY i.received_at, i.message_id
    LIMIT $2::int
 )
@@ -1790,7 +1806,7 @@ SELECT q.message_id                                                     AS inbou
     "__LEAD_BLOCKED__", BLOCKED_DOMAIN.format(d="lower(l.domain)")
 ).replace(
     "__FROM_BLOCKED__", BLOCKED_DOMAIN.format(d="lower(split_part(i.from_addr, '@', 2))")
-).replace("ISO2(o.sent_at)", iso("o.sent_at"))
+).replace("ISO2(o.sent_at)", iso("o.sent_at")).replace("__SITE_ACTIVE__", SITE_ACTIVE)
 
 REPLY_WRITE_SQL = with_iso("""-- Write Reply Draft & Issue Code: the drafted reply into `drafts` as PENDING,
 -- and its one-time code into reply_approvals (Section 9, Workflow 7).
@@ -1824,6 +1840,7 @@ ins AS (
     FROM p
    WHERE NOT EXISTS (SELECT 1 FROM reply_approvals a
                       WHERE a.inbound_message_id = p.p->>'inbound_message_id')
+     AND __SITE_ACTIVE__   -- docs/tenancy.md 6: re-checked at the write (a switch may flip it mid-run)
   RETURNING id, lead_id, subject, body
 ),
 code AS (
@@ -1856,7 +1873,7 @@ SELECT (SELECT count(*) FROM ins) = 1        AS written,
        p.p->>'inbound_message_id'            AS inbound_message_id,
        (SELECT value FROM settings WHERE key = 'operator_email') AS operator_email
   FROM p
-  LEFT JOIN a ON true;""")
+  LEFT JOIN a ON true;""").replace("__SITE_ACTIVE__", SITE_ACTIVE)
 
 REMINDER_DUE_SQL = with_iso("""-- Find Due Reminders -- Section 9, Workflow 7: "Remind me after 4 hours."
 -- READ-ONLY. One row per open code the operator has not answered.
@@ -1916,8 +1933,9 @@ SELECT a.code                                 AS code,
    AND a.expires_at > clk.now
    AND d.status = 'pending'
    AND (a.reminded_at IS NULL OR a.reminded_at <= clk.now - make_interval(hours => $2::int))
+   AND __SITE_ACTIVE__   -- docs/tenancy.md 6: a standby site reminds nobody
  ORDER BY a.issued_at, a.code
- LIMIT 20;""")
+ LIMIT 20;""").replace("__SITE_ACTIVE__", SITE_ACTIVE)
 
 REMINDER_STAMP_SQL = """-- Record Review Sent / Record Reminder -- one statement for both, so "the
 -- operator has been told about this code" can only mean one thing.
@@ -2008,6 +2026,8 @@ cand AS (
    LIMIT 50
 )
 SELECT __ISO_CLOCK__ AS clock,
+       -- docs/tenancy.md 6: only the active site sends a reply. NULL = no row = not active.
+       (SELECT value FROM settings WHERE key = 'site_state') AS site_state,
        (SELECT coalesce(json_agg(row_to_json(cand)), '[]'::json) FROM cand) AS candidates,
        (SELECT coalesce(json_object_agg(k, n), '{}'::json)
           FROM (SELECT coalesce(status, '?') AS k, count(*) AS n
@@ -2060,6 +2080,7 @@ d AS (
      AND lower(i.from_addr) = lower(p.p->>'to_addr')
      AND NOT __LEAD_BLOCKED__
      AND NOT __RCPT_BLOCKED__
+     AND __SITE_ACTIVE__   -- docs/tenancy.md 6: only the active site claims
   RETURNING d.id, d.lead_id
 ),
 o AS (
@@ -2082,7 +2103,7 @@ SELECT (SELECT count(*) FROM d) = 1       AS claimed,
     "__LEAD_BLOCKED__", BLOCKED_DOMAIN.format(d="lower(l.domain)")
 ).replace(
     "__RCPT_BLOCKED__", BLOCKED_DOMAIN.format(d="lower(split_part(i.from_addr, '@', 2))")
-)
+).replace("__SITE_ACTIVE__", SITE_ACTIVE)
 
 FOLLOWUP_DUE_SQL = """-- Find Due Follow-Ups -- Section 9: "if no reply after N days, generate
 -- follow-up draft back into the review queue. Maximum M follow-ups, then mark
@@ -2173,8 +2194,9 @@ SELECT l.id                                                             AS lead_
    AND NOT EXISTS (SELECT 1 FROM inbound_messages i
                     WHERE i.lead_id = l.id AND i.classification IN ('reply', 'opt-out', 'bounce'))
    AND NOT __LEAD_BLOCKED__
+   AND __SITE_ACTIVE__   -- docs/tenancy.md 6: nothing is due on a standby site
  ORDER BY l.id
- LIMIT $4::int;""".replace(
+ LIMIT $4::int;""".replace("__SITE_ACTIVE__", SITE_ACTIVE).replace(
     "__ISO_FIRST__", iso("ft.sent_at")
 ).replace(
     "__ISO_LAST__", iso("ls.sent_at")
@@ -2216,6 +2238,7 @@ ins AS (
                         AND regexp_replace(coalesce(d.variant, ''), '[/+].*$', '')
                             = regexp_replace(p.p->'draft'->>'variant', '[/+].*$', ''))
      AND EXISTS (SELECT 1 FROM leads l WHERE l.id = (p.p->>'lead_id')::bigint AND l.status = 'sent')
+     AND __SITE_ACTIVE__   -- docs/tenancy.md 6 (shared with Follow-Ups - Research Sites, byte for byte)
   RETURNING id, variant, status, approved_by, hold_reason
 ),
 lost AS (
@@ -2225,6 +2248,7 @@ lost AS (
    WHERE p.p->>'action' = 'mark-lost'
      AND l.id = (p.p->>'lead_id')::bigint
      AND l.status = 'sent'
+     AND __SITE_ACTIVE__
   RETURNING l.id
 )
 SELECT (p.p->>'lead_id')::bigint   AS lead_id,
@@ -2235,7 +2259,7 @@ SELECT (p.p->>'lead_id')::bigint   AS lead_id,
        (SELECT approved_by FROM ins) AS approved_by,
        (SELECT hold_reason FROM ins) AS hold_reason,
        (SELECT count(*) FROM lost)::int AS marked_lost
-  FROM p;"""
+  FROM p;""".replace("__SITE_ACTIVE__", SITE_ACTIVE)
 
 
 HEALTH_LOAD_SQL = with_iso("""-- Load Health State: the IMAP checker's Message-IDs against what Mailbox Watch
@@ -2549,7 +2573,10 @@ __GPU_BACKLOG__       $3::int                                                   
              AND d.variant ~ '(^|/)template/[AB]'
            GROUP BY 1, 2) x)
                                                                          AS niche_totals
-  FROM win;""".replace("__ZONE__", SENDER_ZONE).replace("__GPU_BACKLOG__", GPU_BACKLOG_COLUMN))  # W4
+  FROM win
+ -- W3, docs/tenancy.md 6: no row at all unless this site is active, so a standby site issues and
+ -- withdraws no code and Build Digest has no address to send to (it sends nothing).
+ WHERE __SITE_ACTIVE__;""".replace("__ZONE__", SENDER_ZONE).replace("__SITE_ACTIVE__", SITE_ACTIVE).replace("__GPU_BACKLOG__", GPU_BACKLOG_COLUMN))  # W3 site lock + W4 backlog
 
 DIGEST_RECORD_SQL = """-- Record Digest: the digest is recorded only once SMTP accepted it, so one that
 -- failed goes out on the next tick. One row per operator day; a repeat is a no-op.
@@ -3139,6 +3166,56 @@ REPLY_SYSTEM_PROMPT = "\n".join([
     SENDER_NAME + " has to confirm, or \"\" if nothing).",
 ])
 
+# ---------------------------------------------------------------------------
+# W3 (docs/CLOUD_PLAN.md section 6): the tenant's kind and opt-out line.
+#
+# Read from tenants/<id>/tenant.json for tenants.tenant.current() (SCOUT_TENANT,
+# default amitrix) -- the document only, schema defaults filled in, never its
+# secrets (a build reads no secret, docs/tenancy.md 4). Three things are baked:
+#   TENANT_KIND        Decide Send: a 'client' tenant's body must end with the
+#                      opt-out line whatever the settings table says (8e)
+#   OPT_OUT_LINE       drafting's code_template.js, embedded by Build Follow-Up:
+#                      only when opt_out.enabled (amitrix: off, D9 -- unchanged)
+#   STRIP_OPT_OUT      Classify Inbound strips the tenant's line (enabled or not:
+#                      its default text for amitrix) out of a reply before the
+#                      opt-out word check, as it does the retired 2026-10-19 one
+# ---------------------------------------------------------------------------
+# SCOUT_REPO_ROOT: where the `tenants` package is when this file runs from a copy (test_drift_guards.py).
+_REPO_ROOT = os.environ.get("SCOUT_REPO_ROOT") or os.path.abspath(os.path.join(HERE, "..", ".."))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+from tenants import tenant as _tenant_api  # noqa: E402  (stdlib only, W0's frozen loader)
+
+
+def _w3_tenant_doc():
+    tid, _site = _tenant_api.current()
+    path = os.path.join(_tenant_api.tenant_dir(tid), "tenant.json")
+    with io.open(path, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    assert doc.get("id") == tid, "%s has id %r, not %r" % (path, doc.get("id"), tid)
+    _tenant_api.validate(doc)
+    return _tenant_api._fill_defaults(doc, _tenant_api.schema())
+
+
+W3_TENANT = _w3_tenant_doc()
+TENANT_KIND = W3_TENANT["kind"]
+OPT_OUT_LINE = template_spec.opt_out_text(W3_TENANT["opt_out"])
+STRIP_OPT_OUT = (W3_TENANT["opt_out"].get("text") or "").strip()
+assert TENANT_KIND in ("operator", "client"), "tenant kind %r" % TENANT_KIND
+assert TENANT_KIND != "client" or OPT_OUT_LINE, (
+    "a client tenant must carry the opt-out line (plan outcome 5, docs/tenancy.md 5) -- opt_out.enabled is off")
+assert len(STRIP_OPT_OUT) >= 10, "the tenant's opt-out text %r is too short to strip safely" % STRIP_OPT_OUT
+_STRIP_CONST = re.compile(r'^const TENANT_OPT_OUT = ("(?:[^"\\]|\\.)*");$', re.M)
+
+
+def _w3_strip_line(src):
+    """code_classify_reply.js with TENANT_OPT_OUT set to this tenant's text (unchanged for the default text)."""
+    found = _STRIP_CONST.findall(src)
+    assert len(found) == 1, "code_classify_reply.js must declare TENANT_OPT_OUT exactly once as a string"
+    if json.loads(found[0]) == STRIP_OPT_OUT:
+        return src
+    return _STRIP_CONST.sub(lambda m: "const TENANT_OPT_OUT = %s;" % json.dumps(STRIP_OPT_OUT, ensure_ascii=False), src)
+
 # "Is this a whole cold email?" (2026-10-28), library only, placed above both
 # nodes that judge a cold email's text: Decide Send, and Decide Command for an
 # EDIT on a held email. One definition, so the two cannot disagree.
@@ -3165,7 +3242,8 @@ DECIDE_JS = (
     "// Decide Send -- generated by n8n/sendtrack/build_workflow.py.\n"
     "// Part 1, verbatim: n8n/sendtrack/code_cold_email.js above its 'Node body' marker.\n"
     "// Part 2: n8n/sendtrack/code_decide.js.\n\n"
-    + COLD_EMAIL_JS + "\n" + bake("code_decide.js", SENDER_IDENTITY=SENDER_IDENTITY, NICHE_IDENTITIES=NICHE_IDENTITIES)
+    + COLD_EMAIL_JS + "\n" + bake("code_decide.js", SENDER_IDENTITY=SENDER_IDENTITY, NICHE_IDENTITIES=NICHE_IDENTITIES,
+                                  TENANT_KIND=TENANT_KIND)
 )
 CHECK_JS = bake("code_check_smtp.js", OWN_DOMAIN=OWN_DOMAIN)
 MIRROR_JS = bake("code_mirror_sent.js", OWN_DOMAIN=OWN_DOMAIN)
@@ -3229,7 +3307,7 @@ CLASSIFY_JS = (
     "// 'Node body' markers --\n"
     "// the operator-command parser and its authentication gate (Section 9, Workflow 7).\n"
     "// Part 2: n8n/sendtrack/code_classify_reply.js.\n\n"
-    + OPERATOR_RULES_JS + "\n" + bake("code_classify_reply.js", OWN_DOMAIN=OWN_DOMAIN)
+    + OPERATOR_RULES_JS + "\n" + _w3_strip_line(bake("code_classify_reply.js", OWN_DOMAIN=OWN_DOMAIN))
 )
 COMMAND_JS = (
     "// Decide Command -- generated by n8n/sendtrack/build_workflow.py.\n"
@@ -3248,8 +3326,11 @@ FOLLOWUP_JS = (
     "// Part 1, verbatim: n8n/drafting/code_template.js above its 'Node body' marker -- the\n"
     "// fixed templates and the gate a first touch is written and judged by. Part 2:\n"
     "// n8n/sendtrack/code_followup.js.\n\n"
-    + TEMPLATE_RULES_JS + "\n" + bake("code_followup.js", SEND_CLOCK_COUNTRIES=sorted(COUNTRY_CLOCKS))
+    + template_spec.bake_opt_out(TEMPLATE_RULES_JS, W3_TENANT["opt_out"], "drafting's code_template.js")
+    + "\n" + bake("code_followup.js", SEND_CLOCK_COUNTRIES=sorted(COUNTRY_CLOCKS))
 )
+# docs/tenancy.md 8e: the follow-up writes the line exactly when the tenant has it on (amitrix: never).
+assert ('const OPT_OUT_LINE = "";' in FOLLOWUP_JS) == (not OPT_OUT_LINE), "Build Follow-Up's opt-out line is wrong"
 HEALTH_JS = bake("code_health.js")
 DIGEST_JS = bake("code_digest.js", SENDER_ZONE=SENDER_ZONE, SENDER_OFFSET=SENDER_OFFSET)
 

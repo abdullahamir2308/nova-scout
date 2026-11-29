@@ -45,7 +45,8 @@ const CAND = {
   our_message_ids: [OURS], lead_domain_blocked: false, recipient_domain_blocked: false,
 };
 const cand = (over) => Object.assign({}, CAND, over || {});
-const state = (over, cands) => ({ clock: '2026-10-09T14:00:00.000Z',
+// site_state 'active': the site lock (docs/tenancy.md 6); test_tenant_guards.js covers standby / a missing row.
+const state = (over, cands) => ({ clock: '2026-10-09T14:00:00.000Z', site_state: 'active',
   candidates: cands || [cand(over)], replies_by_status: { approved: 1 } });
 
 // ---------------------------------------------------------------------------

@@ -216,6 +216,11 @@ class RuleT7(unittest.TestCase):
                 text = readtext(f)
                 self.assertNotIn(CANARY.lower(), text.lower(), "%s carries a canary" % f)
                 self.assertEqual(T.foreign_identity(text, doc), [], "%s carries amitrix's identity" % f)
+            # W7: a client tenant's opt-out line is baked into every template lane (docs/tenancy.md 8e) --
+            # first touches included, or Send would refuse every one of them.
+            line = json.dumps(doc["opt_out"]["text"])[1:-1]
+            for f in ("drafting.json", "drafting-sites.json", "follow-ups.json", "follow-ups-sites.json"):
+                self.assertIn('const OPT_OUT_LINE = \\"%s\\";' % line, readtext(os.path.join(out, f)), f)
             send = readtext(os.path.join(out, "send.json"))
             self.assertIn('\\"Dana Tester\\" <dana@drytest.example>', send)
             self.assertIn("Dana Tester\\\\nHead of Testing, Drytest Ltd", send)

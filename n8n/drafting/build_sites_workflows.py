@@ -89,6 +89,11 @@ cro_draft = json.loads(read(DRAFTING))
 cro_fu = json.loads(read(FOLLOWUPS))
 
 TEMPLATE_SRC = read(os.path.join(HERE, "code_template.js"))
+# W7: the same opt-out line the CRO lane bakes (docs/tenancy.md 8e); SHARED below must equal what
+# drafting.json and follow-ups.json embed. amitrix (off) -> unchanged.
+sys.path.insert(0, HERE)
+import template_spec  # noqa: E402
+TEMPLATE_SRC = template_spec.bake_opt_out(TEMPLATE_SRC, TENANT["opt_out"], "code_template.js")
 SITE_SRC = read(os.path.join(HERE, "code_site_template.js"))
 SITE_FU_SRC = read(os.path.join(HERE, "code_site_followup.js"))
 

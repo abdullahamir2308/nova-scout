@@ -51,6 +51,8 @@ function cand(over) {
 function st(over) {
   return Object.assign({
     clock: CLOCK, min_gap_min: 0, send_probability: 1,
+    // docs/tenancy.md 6: the active site (test_tenant_guards.js covers standby and a missing row).
+    site_state: 'active',
     sent_mirror_synced_at: '2026-09-14T14:55:00.000Z',
     first_external_send_at: null, recent_sends: [], last_external_send_at: null,
     unconfirmed_workflow_sends: [], candidates: [cand()],

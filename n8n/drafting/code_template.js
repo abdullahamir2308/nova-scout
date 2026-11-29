@@ -76,6 +76,13 @@ const SIGN_OFF = ["Cheers!", "Abdullah Amir", "Founder, Amitrix Labs"];
 const FOLLOW_UP_1_LINE = "Just bringing this back to the top of your inbox in case it got buried. Every sponsor who visits {company}'s website is a potential study, and we help make sure those visits turn into conversations.";
 const FOLLOW_UP_2_LINE = "I'll keep this short and won't follow up again after this. If turning more of {company}'s website visitors into qualified leads is ever on your list, just reply and I'll send over the details.";
 
+// The tenant's opt-out line (docs/tenancy.md section 8e; plan D9). Empty = off,
+// which is tenant amitrix's setting: then every body is exactly what it was
+// before tenancy. A tenant build with opt_out.enabled replaces this one line
+// with the tenant's opt_out.text (template_spec.bake_opt_out, the only writer).
+// Send refuses a client tenant's body whose last line is not exactly that text.
+const OPT_OUT_LINE = "";
+
 // ---------------------------------------------------------------------------
 // The rules that pick and format -- parsed from Section 9 by the build too.
 // ---------------------------------------------------------------------------
@@ -564,7 +571,7 @@ function renderFirstTouch(t) {
     addressing: addressing(t.email, t.contact_name),
     company: company,
     subject: subjectLine(kind, company, t.facts),
-    body: lines.concat(SIGN_OFF).join('\n'),
+    body: withOptOut(lines.concat(SIGN_OFF).join('\n')),
     variant: 'template/' + arm + '/' + kind + '/' + addressing(t.email, t.contact_name),
   };
 }
@@ -588,9 +595,17 @@ function renderFollowUp(f) {
     arm: arm,
     company: company,
     subject: 'Re: ' + str(f.first_subject).replace(/^(?:re:\s*)+/i, ''),
-    body: lines.concat(SIGN_OFF, ['', 'On ' + when + ', ' + SIGN_OFF[1] + ' wrote:', quoted]).join('\n'),
+    body: withOptOut(lines.concat(SIGN_OFF, ['', 'On ' + when + ', ' + SIGN_OFF[1] + ' wrote:', quoted]).join('\n')),
     variant: 'follow-up-' + n + '/template/' + arm,
   };
+}
+
+// docs/tenancy.md section 8e: the line is the LAST line of the body, after the
+// signature (and, on a follow-up, after the quoted first email), one blank line
+// before it, exactly once -- body.rstrip() + "\n\n" + text. Nothing when off.
+function withOptOut(body) {
+  if (!OPT_OUT_LINE) return body;
+  return String(body).replace(/\s+$/, '') + '\n\n' + OPT_OUT_LINE;
 }
 
 function withTags(variant, tags) {

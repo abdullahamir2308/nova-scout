@@ -149,6 +149,10 @@ def main():
         psql(SCRATCH, mig)
         psql(SCRATCH, mig)  # re-runnable
         psql(SCRATCH, FIXTURES)  # after the migration, so draft 13's class is one 028 never saw
+        # W3 (docs/tenancy.md 6): migration 040's keys, and this scratch site is the active one.
+        with open(os.path.join(REPO, "postgres", "migrations", "040_tenant_send_settings.sql"), encoding="utf-8") as fh:
+            psql(SCRATCH, fh.read() + "\nINSERT INTO settings (key, value) VALUES ('site_state', 'active') "
+                                      "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;")
 
         print("\nthe allowlist (migration 028)")
         check("classes: allowlisted, source hold, no-address, the new one, LinkedIn",

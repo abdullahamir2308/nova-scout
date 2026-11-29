@@ -244,6 +244,9 @@ TEMPLATE_ONLY = load_template_only(DOC)
 # ---------------------------------------------------------------------------
 
 TEMPLATE_SRC = js("code_template.js")
+# W7: the tenant's opt-out line (docs/tenancy.md 8e) baked into the first touch, exactly as the sendtrack build
+# bakes it into the follow-ups. amitrix (off) -> unchanged, byte-identical.
+TEMPLATE_SRC = template_spec.bake_opt_out(TEMPLATE_SRC, TENANT["opt_out"], "code_template.js")
 TEMPLATE_CONSTANTS = template_spec.constants(TEMPLATE_SRC, "code_template.js")
 
 
