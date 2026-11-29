@@ -1,0 +1,76 @@
+# W6's end-to-end sandbox (n8n/b2b/e2e/e2e_b2b.py starts and removes it). Never the live stack:
+# compose project `w6t`, every container named w6t-*, ports only on 127.0.0.1 in 26000-26999.
+# Images are the ones docker-compose.yml pins (same tag AND digest). No mailbox, no SMTP, no real model:
+# `stub` serves canned Ollama answers on :11434 and two fake company websites on :80.
+name: w6t
+
+services:
+  postgres:
+    image: postgres:16.15@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97
+    container_name: w6t-postgres
+    environment:
+      POSTGRES_USER: w6t
+      POSTGRES_PASSWORD: ${W6T_PG_PASSWORD:?set by e2e_b2b.py}
+      POSTGRES_DB: postgres
+    volumes:
+      - w6t_pg:/var/lib/postgresql/data
+      - ./pg_init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:26432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U w6t"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  n8n:
+    image: n8nio/n8n:2.44.6@sha256:d02752c6ab446ae9db8deec2f9cc887c378f77cdcad31650814df936b7386dfb
+    container_name: w6t-n8n
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: n8n_drywsix
+      DB_POSTGRESDB_USER: w6t
+      DB_POSTGRESDB_PASSWORD: ${W6T_PG_PASSWORD:?set by e2e_b2b.py}
+      N8N_ENCRYPTION_KEY: ${W6T_N8N_KEY:?set by e2e_b2b.py}
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      GENERIC_TIMEZONE: Asia/Karachi
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+    volumes:
+      - w6t_n8n:/home/node/.n8n
+      # The tenant's lead files, read-only, where the b2b ingest workflows read them (n8n/b2b/README.md).
+      - ${W6T_LEADS_DIR:?set by e2e_b2b.py}:/home/node/.n8n-files/scout-leads:ro
+    ports:
+      - "127.0.0.1:26678:5678"
+
+  stub:
+    image: python:3.12.15-alpine3.24@sha256:b658b05ce9c4eb97ec6fc19424818a1f31993659c2b505a532f470e83807815d
+    container_name: w6t-stub
+    user: "65534:65534"
+    read_only: true
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./stub_server.py:/opt/stub/stub_server.py:ro
+    command: ["python", "-u", "/opt/stub/stub_server.py"]
+    networks:
+      default:
+        aliases:
+          - ollama-stub
+          - fitco.example
+          - www.fitco.example
+          - nofit.example
+          - www.nofit.example
+
+volumes:
+  w6t_pg:
+  w6t_n8n:
