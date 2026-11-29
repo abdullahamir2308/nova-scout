@@ -148,6 +148,13 @@ def restore_tenant(site, tid, dumps, srcdir, pg=None):
                    (names["dash"],), dumps[names["data"]].get("counts"))
         restore_db(pg, os.path.join(srcdir, dumps[names["n8n"]]["file"]), names["n8n"], names["owner"], (),
                    dumps[names["n8n"]].get("counts"))
+        # A restored n8n database says which workflows were published where it came from (a daily backup of an
+        # active site: all of them). n8n activates those on start, so before it starts here -- on a site that
+        # is paused or standby at this moment, always -- SENDING_SET and PIPELINE_SET are unpublished in the
+        # database itself, the same two columns n8n's own unpublish clears. The caller publishes them only
+        # once this site is the active one.
+        pg.psql("UPDATE workflow_entity SET active = false, \"activeVersionId\" = NULL WHERE id IN (%s) AND "
+                "(active OR \"activeVersionId\" IS NOT NULL);" % ",".join("'%s'" % w for w in OFF), db=names["n8n"])
     finally:
         stack.start_container(site, n8n_c)
     N8n(site, tid, cfg, pg).wait_healthy()
@@ -156,6 +163,11 @@ def restore_tenant(site, tid, dumps, srcdir, pg=None):
 # ---------------------------------------------------------------------------------------------------------
 # the Sent-mirror reconcile
 # ---------------------------------------------------------------------------------------------------------
+def pgsuper(site):
+    from .generate import base_secrets
+    return base_secrets(site)["SCOUT_PG_SUPERUSER"]
+
+
 def reconcile(site, tid):
     """n8n/sendtrack/reconcile_sent_mirror.py --apply against this tenant's database on `site` (called, never
     edited). Its parameters are env: NOVASCOUT_PG_CONTAINER, NOVASCOUT_RECONCILE_DB, NOVASCOUT_ENV_FILE (a
@@ -181,7 +193,14 @@ def reconcile(site, tid):
         env = clean_env({"NOVASCOUT_PG_CONTAINER": sites.pg_container(cfg),
                          "NOVASCOUT_RECONCILE_DB": tenant.db_names(tid)["data"], "NOVASCOUT_ENV_FILE": envf,
                          "SCOUT_TENANT": tid, "SCOUT_SITE": site}, docker_host=sites.docker_host(site))
-        argv = (cmd.split() if cmd else [sys.executable, RECONCILE]) + ["--apply"]
+        if cmd:
+            argv = json.loads(cmd) if cmd.lstrip().startswith("[") else cmd.split()
+        else:
+            if pgsuper(site) != "novascout":
+                raise DeployError("reconcile_sent_mirror.py runs psql as -U novascout; site %s's superuser is %r"
+                                  % (site, pgsuper(site)))
+            argv = [sys.executable, RECONCILE]
+        argv = argv + ["--apply"]
         p = run(argv, env=env, check=False, timeout=900)
     finally:
         try:
