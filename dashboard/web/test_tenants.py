@@ -803,6 +803,9 @@ class NoExternalRequests(Harness, unittest.TestCase):
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff", what)
         self.assertEqual(headers["Cache-Control"], "no-store", what)
         self.assertNotIn("Access-Control-Allow-Origin", headers)
+        # no-referrer makes a real browser send `Origin: null` on the sign-in form, which the Origin check then
+        # refuses (Chrome, 2026-11-29). same-origin keeps the real Origin and still leaks nothing elsewhere.
+        self.assertEqual(headers["Referrer-Policy"], "same-origin", what)
 
     def test_the_page_shows_the_standby_banner_text(self):
         index = read(S.INDEX)

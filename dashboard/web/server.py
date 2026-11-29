@@ -623,7 +623,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", CSP)
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
+        # same-origin, NOT no-referrer: under no-referrer a browser sends `Origin: null` on this page's own form
+        # POSTs, and _same_origin() then refuses every real sign-in (found in Chrome 2026-11-29; the HTTP-level
+        # tests set Origin by hand and could not see it). same-origin still sends nothing to any other site.
+        self.send_header("Referrer-Policy", "same-origin")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
