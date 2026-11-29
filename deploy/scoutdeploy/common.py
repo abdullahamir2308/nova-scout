@@ -95,7 +95,18 @@ def write_if_changed(path, text, private=False):
         with io.open(path, encoding="utf-8", newline="") as fh:
             if fh.read() == text:
                 return False
-    if private:
+    if private == "shared":
+        # A secret a container running as uid 65534 must read (the dashboard's secrets file): mode 644 in its
+        # own directory (755, the one mounted), which sits in the site's state directory (700) -- so no other
+        # account on the host can reach it, while the container, which sees only the mounted directory, can.
+        write_private(path, text)
+        for p, mode in ((path, 0o644), (os.path.dirname(path), 0o755), (os.path.dirname(os.path.dirname(path)),
+                                                                       0o700)):
+            try:
+                os.chmod(p, mode)
+            except OSError:
+                pass
+    elif private:
         write_private(path, text)
     else:
         os.makedirs(os.path.dirname(path), exist_ok=True)

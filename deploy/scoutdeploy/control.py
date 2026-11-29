@@ -18,8 +18,9 @@ def ensure(pg, base_secrets):
     """Roles, database and every control migration. Idempotent; returns what it changed."""
     changed = []
     changed += pg.ensure_role(OWNER, base_secrets["SCOUT_CONTROL_DB_PASSWORD"])
-    changed += pg.ensure_role(DASH, base_secrets["SCOUT_DASH_AUTH_DB_PASSWORD"],
-                              settings={"statement_timeout": "15s"})
+    # The dashboard's control role: created here with its password (SCOUT_DASH_AUTH_PASSWORD) so 001/002 can
+    # grant to it; W5's 010 then sets its attributes (NOINHERIT, CONNECTION LIMIT, statement_timeout).
+    changed += pg.ensure_role(DASH, base_secrets["SCOUT_DASH_AUTH_PASSWORD"])
     changed += pg.ensure_db(CONTROL_DB, OWNER, connect=(DASH,))
     # The maintenance database: no tenant or dashboard role has any business in it.
     changed += pg.revoke_public_connect("postgres")
@@ -36,14 +37,17 @@ def migrate(pg):
         if not name.endswith(".sql") or not name[:3].isdigit():
             continue
         with io.open(os.path.join(MIGRATIONS, name), encoding="utf-8") as fh:
-            sql = fh.read()
+            sql = fh.read()          # universal newlines: CRLF (a Windows checkout) reads as LF, same sha256
         sha = hashlib.sha256(sql.encode("utf-8")).hexdigest()
         if name in done:
             if done[name] != sha:
                 log("WARN control migration %s changed since it was applied (not re-applied)" % name)
             continue
-        pg.psql("SET ROLE %s;\n%s\nINSERT INTO control_migrations (name, sha256) VALUES (%s, %s);"
-                % (OWNER, sql, lit(name), lit(sha)), db=CONTROL_DB)
+        # W1's 001-009 run as the owner (they create its tables); W5's 010-019 are applied "as the superuser"
+        # (010 alters role scout_dash_auth and the database's grants, then hands its tables to scout_control).
+        as_role = "SET ROLE %s;" % OWNER if int(name[:3]) <= 9 else "RESET ROLE;"
+        pg.psql("%s\n%s\nRESET ROLE;\nINSERT INTO control_migrations (name, sha256) VALUES (%s, %s);"
+                % (as_role, sql, lit(name), lit(sha)), db=CONTROL_DB)
         changed.append("control migration " + name)
     return changed
 

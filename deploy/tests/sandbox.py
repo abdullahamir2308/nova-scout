@@ -102,10 +102,25 @@ def stub_workflows(root, ids=DRY_PUBLISHED):
 
 
 def settings_table(pg, tid=DRY):
-    """W2's migrations are not in this worktree: stand in for migration 008's settings table (with the
-    site_state key W2 adds), so deploy/'s site_state writes have something to write to."""
-    pg.psql("CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz "
-            "NOT NULL DEFAULT now()); ALTER TABLE settings OWNER TO t_%s_owner;" % tid, db="db_" + tid)
+    """W2's runner postgres/migrate.py is not in this worktree: stand in for it the way dashboard/
+    test_tenants_e2e.py does -- migrations 001-033 as the superuser, then what W2 adds and fixes (the
+    `site_state` settings key; 033's cluster-wide nova_dashboard loses CONNECT, t_<id>_dash gets the metrics
+    views), so site_state has somewhere to go and the dashboard has real views to read."""
+    db = "db_" + tid
+    if pg.scalar("SELECT to_regclass('metrics.niche_list') IS NOT NULL;", db=db) == "t":
+        return
+    mig = os.path.join(REPO, "postgres", "migrations")
+    sql = "".join(open(os.path.join(mig, f), encoding="utf-8").read() + "\n"
+                  for f in sorted(os.listdir(mig)) if f.endswith(".sql") and f[:3] <= "033")
+    pg.psql(sql, db=db)
+    pg.psql("ALTER TABLE settings DROP CONSTRAINT IF EXISTS settings_key_check;\n"
+            "GRANT USAGE ON SCHEMA metrics TO t_{t}_dash;\n"
+            "GRANT SELECT ON ALL TABLES IN SCHEMA metrics TO t_{t}_dash;\n"
+            "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA metrics_private TO t_{t}_dash;\n"
+            # nothing of the cluster-wide role stays in a tenant DB (and so in its dumps: the other site has
+            # no nova_dashboard to restore grants to)
+            "DROP OWNED BY nova_dashboard;\n".format(t=tid), db=db)
+    pg.psql("REVOKE ALL ON DATABASE %s FROM nova_dashboard;" % db)
 
 
 def teardown(root=None):

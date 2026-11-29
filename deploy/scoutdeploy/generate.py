@@ -38,7 +38,7 @@ ZOHO_HOSTS = {
 }
 
 TENANT_GENERATED = ("N8N_ENCRYPTION_KEY", "N8N_OWNER_PASSWORD", "DB_OWNER_PASSWORD", "DB_DASH_PASSWORD")
-BASE_GENERATED = ("SCOUT_PG_SUPERUSER_PASSWORD", "SCOUT_CONTROL_DB_PASSWORD", "SCOUT_DASH_AUTH_DB_PASSWORD",
+BASE_GENERATED = ("SCOUT_PG_SUPERUSER_PASSWORD", "SCOUT_CONTROL_DB_PASSWORD", "SCOUT_DASH_AUTH_PASSWORD",
                   "SCOUT_DASHBOARD_SESSION_KEY", "SCOUT_GRAFANA_ADMIN_PASSWORD")
 # On the PC, unset base values fall back to the root .env (docs/tenancy.md section 4).
 PC_FALLBACK = {"SCOUT_PG_SUPERUSER": "POSTGRES_USER", "SCOUT_PG_SUPERUSER_PASSWORD": "POSTGRES_PASSWORD",
@@ -133,6 +133,36 @@ def site_tenants(site):
     return cfg, tids
 
 
+# Base secrets only the dashboard uses: they go into its secrets file, not into base.env (compose needs them nowhere).
+DASH_ONLY = ("SCOUT_DASH_AUTH_PASSWORD", "SCOUT_DASHBOARD_SESSION_KEY")
+DASH_SECRETS = "dash/secrets.env"       # relative to deploy/state/<site>/
+DASH_PORT = 3001                        # dashboard/web/server.py PORT (inside the container)
+
+
+def dash_secrets_dir(site):
+    return os.path.join(state_dir(site), "dash")
+
+
+def dashboard_hosts(cfg, pt):
+    """SCOUT_DASHBOARD_ALLOWED_HOSTS: the public site's domain (behind Caddy, TLS); elsewhere the published
+    127.0.0.1 port when it is not the server's own 3001 (sim: 127.0.0.1:13001)."""
+    if cfg.get("public"):
+        if not cfg.get("domain"):
+            raise DeployError("site %s is public but has no domain" % cfg["site"])
+        return cfg["domain"]
+    if int(pt["dashboard"]) == DASH_PORT:
+        return ""
+    return "127.0.0.1:%d,localhost:%d" % (pt["dashboard"], pt["dashboard"])
+
+
+def check_dashboard_image(base_text, img):
+    """base.yml writes the dashboard's image out (build_dashboard.py reads it there); it must be the pin."""
+    m = re.search(r"^  dashboard:\n(?:(?:    .*)?\n)*?    image: (\S+)", base_text, re.M)
+    if not m or m.group(1) != img["python"]:
+        raise DeployError("deploy/compose/base.yml's dashboard image %s is not deploy/images.json's python pin %s"
+                          % (m.group(1) if m else None, img["python"]))
+
+
 def _sub(text, mapping):
     for k, v in mapping.items():
         text = text.replace("@@%s@@" % k, str(v))
@@ -169,10 +199,14 @@ def render(site, ensure_secrets=True):
                 "profiles": profiles(cfg, tids), "ports": pt, "base_project": sites.base_project(cfg),
                 "base_network": sites.base_network(cfg), "tenants": {}}
 
-    pg_nets, sink_nets, decls, dash_env = [], [], [], []
+    pg_nets, sink_nets, decls = [], [], []
+    # The dashboard's one secrets file (dashboard/README.md "The secret interface"): these keys and no others.
+    dash_env = [("SCOUT_DASH_AUTH_PASSWORD", bsec["SCOUT_DASH_AUTH_PASSWORD"]),
+                ("SCOUT_DASHBOARD_SESSION_KEY", bsec["SCOUT_DASHBOARD_SESSION_KEY"])]
     base_env = [("COMPOSE_PROFILES", ",".join(manifest["profiles"]))]
     for k in ("SCOUT_PG_SUPERUSER",) + BASE_GENERATED:
-        base_env.append((k, bsec[k]))
+        if k not in DASH_ONLY:
+            base_env.append((k, bsec[k]))
     for tid in tids:
         t = tenant.load(tid, site=site)
         sec = tenant.secrets(tid)
@@ -183,11 +217,7 @@ def render(site, ensure_secrets=True):
         if tenant.is_dry(tid) and sink:
             sink_nets.append("      %s: {}" % key)
         decls.append("  %s:\n    name: %s\n    external: true" % (key, net))
-        dvar = "TENANT_%s_DB_DASH_PASSWORD" % tid.upper()
-        dash_env.append("      %s: ${%s}" % (dvar, dvar))
-        base_env.append((dvar, sec["DB_DASH_PASSWORD"]))
-        if tid == tenant.LEGACY_TENANT:
-            dash_env.append("      NOVASCOUT_DASHBOARD_DB_PASSWORD: ${%s}" % dvar)
+        dash_env.append(("TENANT_%s_DB_DASH_PASSWORD" % tid.upper(), sec["DB_DASH_PASSWORD"]))
 
         mb = mailbox(t)
         dry = tenant.is_dry(tid)
@@ -227,14 +257,18 @@ def render(site, ensure_secrets=True):
         "PORT_GRAFANA": pt["grafana"], "PORT_SINK": pt["sink"], "DOMAIN": cfg.get("domain") or "",
         "NET_BASE": sites.base_network(cfg),
         "POSTGRES_TENANT_NETWORKS": "\n".join(pg_nets), "SINK_TENANT_NETWORKS": "\n".join(sink_nets),
-        "TENANT_NETWORK_DECLS": "\n".join(decls), "DASHBOARD_TENANT_ENV": "\n".join(dash_env),
+        "TENANT_NETWORK_DECLS": "\n".join(decls),
+        "DASH_TLS": "1" if cfg.get("public") else "0", "DASH_TRUST_PROXY": "1" if cfg.get("public") else "0",
+        "DASH_ALLOWED_HOSTS": dashboard_hosts(cfg, pt), "DASH_SECRETS_DIR": posix(dash_secrets_dir(site)),
     }
     btext = _read("base.yml")
+    check_dashboard_image(btext, img)
     if not cfg.get("public"):
         # Caddy exists only on the public site: not merely profile-gated, absent from the file.
         btext = re.sub(r"(?ms)^  # >>> public site only.*?^  # <<< public site only\n", "", btext)
     out["base.compose.yml"] = (_sub(btext, bmap), False)
     out["base.env"] = (env_text(base_env, "base services on site %s" % site), True)
+    out[DASH_SECRETS] = (env_text(dash_env, "the dashboard's secrets on site %s (dashboard/README.md)" % site), "shared")
     out["manifest.json"] = (json.dumps(manifest, indent=2, sort_keys=True) + "\n", False)
     guard.check_site_files(out, bool(cfg.get("public")))   # refuses to write a compose file that breaks a rule
     return out

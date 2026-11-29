@@ -48,6 +48,30 @@ def docker_ok():
         return False
 
 
+def http_call(port, path, method="GET", form=None, cookie=None):
+    """One request to a sandbox dashboard, as a browser on 127.0.0.1 would send it (Host, and for a POST the
+    page's own Origin). -> (status, {lower-case header: value}, body text)."""
+    import http.client
+    from urllib.parse import urlencode
+    host = "127.0.0.1:%d" % port
+    hdr = {"Host": host}
+    body = None
+    if method == "POST":
+        body = urlencode(form or {})
+        hdr.update({"Origin": "http://" + host, "Content-Type": "application/x-www-form-urlencoded"})
+    if cookie:
+        hdr["Cookie"] = cookie
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+        c.request(method, path, body=body, headers=hdr)
+        r = c.getresponse()
+        out = (r.status, {k.lower(): v for k, v in r.getheaders()}, r.read().decode("utf-8", "replace"))
+        c.close()
+        return out
+    except OSError as e:
+        return (0, {}, str(e))
+
+
 def main():
     if os.environ.get("SCOUT_DEPLOY_E2E") == "0":
         print("SKIPPED (SCOUT_DEPLOY_E2E=0)")
@@ -96,6 +120,32 @@ def main():
             return int(pg.scalar(sql + ";", db="n8n_" + T))
         common.wait_for(lambda: trigger_runs(pa) > 0, 150, interval=5, what="a send0001 trigger execution")
         ok("1b published Schedule Trigger fired: %d mode=trigger execution(s) of send0001" % trigger_runs(pa))
+
+        # ---------------------------------------------------------------- 1c. the dashboard signs in (HTTP)
+        dash_port = sandbox.PORTS["pc"]["dashboard"]
+        from scoutdeploy.generate import base_secrets
+        sys.path.insert(0, os.path.join(sandbox.REPO, "dashboard"))
+        import manage_users as M
+        conn = M.connect("127.0.0.1", sandbox.PORTS["pc"]["postgres"],
+                         password=base_secrets("pc")["SCOUT_CONTROL_DB_PASSWORD"])
+        try:
+            dash_pw = M.add(conn, "client@dryrun.invalid", T)
+        finally:
+            conn.close()
+        common.wait_for(lambda: http_call(dash_port, "/healthz")[0] == 200, 90, what="the dashboard's /healthz")
+        code, hdr, _ = http_call(dash_port, "/login", "POST", {"email": "client@dryrun.invalid", "password": "wrong"})
+        assert (code, hdr.get("location")) == (303, "/login?e=bad"), (code, hdr)
+        code, hdr, _ = http_call(dash_port, "/login", "POST", {"email": "client@dryrun.invalid", "password": dash_pw})
+        cookie = (hdr.get("set-cookie") or "").split(";")[0]
+        assert code == 303 and hdr.get("location") == "/" and cookie.startswith("scout_session="), (code, hdr)
+        code, _, body = http_call(dash_port, "/api/data", cookie=cookie)
+        site_a = json.loads(body)["site"]
+        assert code in (200, 503) and site_a == {"site": "pc", "state": "active", "standby": False, "text": ""}, \
+            (code, body[:300])
+        assert http_call(dash_port, "/api/data")[0] == 401
+        ok("1c dashboard (tenants mode, secrets file) on 127.0.0.1:%d: wrong password -> /login?e=bad; right one -> "
+           "303 / + %s; /api/data as tenant %s -> %d, site %r; no cookie -> 401"
+           % (dash_port, cookie.split("=")[0], T, code, site_a))
 
         # ---------------------------------------------------------------- 2. idempotency
         def snapshot():
@@ -160,8 +210,7 @@ def main():
                                env=dict(os.environ, MSYS_NO_PATHCONV="1"))
             return [json.loads(x) for x in p.stdout.splitlines() if x.strip()]
         n0 = len(sink_log())
-        # The pre-W5 dashboard code exits without NOVASCOUT_DASHBOARD_DB_PASSWORD (amitrix only): not this test's.
-        ign = ["w1ta-base-dashboard-1"]
+        ign = []       # every base and tenant container is watched, the dashboard included
         r = monitor.run_once("pc", confirm_after=1, ignore=ign)
         assert r["checked"] and not r["problems"] and r["alert"] is None, r
         victim = "w1ta-t-%s-imap-health-1" % T
@@ -244,6 +293,19 @@ def main():
         assert call["env"]["NOVASCOUT_PG_CONTAINER"] == "w1tb-base-postgres-1" and \
             call["env"]["NOVASCOUT_RECONCILE_DB"] == "db_" + T and call["argv"] == ["--apply"], call
         assert call.get("env_file_password_empty") is True, call
+        code, _, body = http_call(dash_port, "/api/data", cookie=cookie)
+        site_a = json.loads(body)["site"]
+        assert site_a["state"] == "standby" and site_a["standby"] is True and "standby" in site_a["text"], site_a
+        sim_port = sandbox.PORTS["sim"]["dashboard"]
+        code, hdr, _ = http_call(sim_port, "/login", "POST", {"email": "client@dryrun.invalid", "password": dash_pw})
+        cookie_b = (hdr.get("set-cookie") or "").split(";")[0]
+        assert code == 303 and hdr.get("location") == "/" and cookie_b.startswith("scout_session="), (code, hdr)
+        code, _, body = http_call(sim_port, "/api/data", cookie=cookie_b)
+        site_b = json.loads(body)["site"]
+        assert code == 200 and site_b["state"] == "active" and site_b["standby"] is False, (code, body[:300])
+        ok("6a' dashboards after the switch: pc (same session) says %r; the login followed the data to sim "
+           "(127.0.0.1:%d): signed in, /api/data %d, site %s %s" % (site_a["text"], sim_port, code, site_b["site"],
+                                                                     site_b["state"]))
         ok("6a switch_to_cloud pc -> sim in %ss: sim active / pc standby at epoch 1, sim publishes all %d, pc only "
            "imaphealth0001, site_state active/standby, the row written on pc just before is on sim (38), reconcile "
            "called with NOVASCOUT_PG_CONTAINER=w1tb-base-postgres-1 NOVASCOUT_RECONCILE_DB=db_%s --apply"
@@ -310,6 +372,28 @@ def main():
         assert not both_lock and not both_send, (both_lock[:3], both_send[:3])
         hist = control.history(pa) + control.history(pb)
         states_seen = sorted(set((s[1][0], s[2][0]) for s in samples))
+        # Every state transition the watcher saw, with its time; then the audit trail (site_lock_history, written
+        # by a trigger inside the same transaction as each change) replayed in time order: never both active.
+        prev = None
+        print("     watcher transitions (time, pc lock/sending-published, sim lock/sending-published):")
+        for ts, a, b in samples:
+            if (a, b) != prev:
+                print("       %s.%03d  pc %-7s %d   sim %-7s %d" % (time.strftime("%H:%M:%S", time.localtime(ts)),
+                                                                  int(ts * 1000) % 1000, a[0], a[1], b[0], b[1]))
+                prev = (a, b)
+        rows = pa.rows("SELECT site, state, epoch, to_char(logged_at, 'HH24:MI:SS.MS'), extract(epoch FROM "
+                       "logged_at)::text, coalesce(changed_by, '') FROM site_lock_history ORDER BY id;",
+                       db="scout_control") +             pb.rows("SELECT site, state, epoch, to_char(logged_at, 'HH24:MI:SS.MS'), extract(epoch FROM "
+                    "logged_at)::text, coalesce(changed_by, '') FROM site_lock_history ORDER BY id;",
+                    db="scout_control")
+        rows = sorted(set(tuple(r) for r in rows), key=lambda r: float(r[4]))
+        cur = {}
+        print("     site_lock_history, both sites, in time order:")
+        for site_, st, ep, hhmmss, _, by in rows:
+            cur[site_] = st
+            both = cur.get("pc") == "active" and cur.get("sim") == "active"
+            print("       %s  %-3s -> %-7s epoch %s  (%s)%s" % (hhmmss, site_, st, ep, by, "  BOTH ACTIVE" if both else ""))
+            assert not both, ("both active in the lock history", site_, st, hhmmss)
         ok("6g watcher: %d samples over the switches, 0 with both locks active, 0 with sending workflows "
            "published on both; (pc, sim) states seen: %s; %d lock-history rows"
            % (len(samples), states_seen, len(hist)))

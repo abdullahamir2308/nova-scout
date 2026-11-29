@@ -41,6 +41,11 @@ def main():
                         os.path.join(os.environ["SCOUT_TENANTS_DIR"], "amitrix"))
         from scoutdeploy import generate, guard, sites
         from scoutdeploy.common import DeployError, images, tenant
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("w1t_build_dashboard",
+                                                      os.path.join(sandbox.REPO, "dashboard", "build_dashboard.py"))
+        bd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bd)
 
         # -- image pins
         with io.open(os.path.join(sandbox.REPO, "docker-compose.yml"), encoding="utf-8") as fh:
@@ -105,6 +110,23 @@ def main():
                   "SCOUT_CONTROL_DB_PASSWORD" not in dash, "dashboard gets no owner/mailbox/superuser secret")
             check('user: "65534:65534"' in dash and "read_only: true" in dash and "mem_limit: 128m" in dash,
                   "dashboard containment")
+            # W5's interface (dashboard/README.md "The secret interface"), checked by W5's own guard too.
+            bd.check_tenant_service(dash, imgs["python"])
+            check("SCOUT_DASHBOARD_MODE: tenants" in dash and "SCOUT_DASH_SECRETS_FILE: /run/scout-dash/secrets.env"
+                  in dash and "${" not in dash, "dashboard: tenants mode, one secrets file, no interpolated secret")
+            want = ({"tls": "1", "proxy": "1", "hosts": "app.amitrixlabs.com"} if public else
+                    {"tls": "0", "proxy": "0", "hosts": "127.0.0.1:%d,localhost:%d" % ((sites.ports(sites.config(site))
+                                                                                     ["dashboard"],) * 2)})
+            check('SCOUT_DASHBOARD_TLS: "%s"' % want["tls"] in dash and 'SCOUT_DASHBOARD_TRUST_PROXY: "%s"' %
+                  want["proxy"] in dash and 'SCOUT_DASHBOARD_ALLOWED_HOSTS: "%s"' % want["hosts"] in dash,
+                  "dashboard TLS/proxy/hosts on %s" % site)
+            dsec = files[generate.DASH_SECRETS]
+            keys = [ln.split("=", 1)[0] for ln in dsec[0].splitlines() if ln and not ln.startswith("#")]
+            check(dsec[1] == "shared" and sorted(keys) == sorted(
+                ["SCOUT_DASH_AUTH_PASSWORD", "SCOUT_DASHBOARD_SESSION_KEY"] +
+                ["TENANT_%s_DB_DASH_PASSWORD" % x.upper() for x in tids]), "dashboard secrets file keys: %r" % keys)
+            for x in tids:
+                check("TENANT_%s_DB_DASH_PASSWORD" % x.upper() not in files["base.env"][0], "dash pw not in base.env")
             m = json.loads(files["manifest.json"][0])
             check(("sink" in m["profiles"]) == generate.uses_sink(sites.config(site), tids), "sink profile")
             # sandbox port ranges
@@ -117,6 +139,10 @@ def main():
         check(sites.ports(sites.config("pc"))["postgres"] == 5432 and sites.ports(sites.config("sim"))["n8n_base"]
               == 15678, "tenancy.md port table")
         check(sites.n8n_port({"slot": 0}, sites.config("pc")) == 5678, "amitrix n8n stays on 5678")
+        hosts = {s: generate.dashboard_hosts(sites.config(s), sites.ports(sites.config(s))) for s in ("pc", "sim", "cloud")}
+        check(hosts == {"pc": "", "sim": "127.0.0.1:13001,localhost:13001", "cloud": "app.amitrixlabs.com"},
+              "dashboard allowed hosts per committed site: %r" % hosts)
+        check(bd.check_deploy_services() >= 1, "build_dashboard.py accepts deploy/compose/base.yml's dashboard")
         os.environ["SCOUT_SITES_DIR"] = os.path.join(root, "sites")
 
         # -- the guard refuses

@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS tenants (
 COMMENT ON TABLE tenants IS
   'Tenants provisioned on this site (deploy/scout.py). tenants/<id>/tenant.json is the authority.';
 
--- The operator view of the dashboard lists tenants (W5): read-only.
-GRANT SELECT ON tenants TO scout_dash_auth;
+-- No grant to the dashboard's role scout_dash_auth: W5's 010 gives it site_lock and its own tables only (the
+-- operator's tenant selector lists the tenants the dashboard's secrets file has a dash password for).
+REVOKE ALL ON tenants FROM PUBLIC;
 
 COMMIT;

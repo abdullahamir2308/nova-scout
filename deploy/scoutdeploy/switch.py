@@ -160,6 +160,29 @@ def restore_tenant(site, tid, dumps, srcdir, pg=None):
     N8n(site, tid, cfg, pg).wait_healthy()
 
 
+LOGIN_COLS = "email, password_hash, tenant_id, disabled, created_at, password_set_at, note"
+
+
+def copy_logins(src_pg, dst_pg, src_db=control.CONTROL_DB):
+    """The dashboard's logins follow the data (dashboard/README.md: a login made on the active site follows
+    it): scout_control.dashboard_users of the source replaces the destination's, in one transaction; the
+    destination's sessions end (sign in again there). Nothing else of the control DB moves -- the lock and the
+    registry are each site's own. Returns the number of logins copied (None when a side has no table yet)."""
+    has = "SELECT to_regclass('public.dashboard_users') IS NOT NULL;"
+    if src_pg.scalar(has, db=src_db) != "t" or dst_pg.scalar(has, db=control.CONTROL_DB) != "t":
+        log("  dashboard logins: not copied (control migration 010 not applied on both sides)")
+        return None
+    data = src_pg.psql("COPY (SELECT %s FROM dashboard_users ORDER BY id) TO STDOUT;" % LOGIN_COLS,
+                       db=src_db).stdout
+    if data and not data.endswith("\n"):
+        data += "\n"
+    dst_pg.psql("BEGIN;\nDELETE FROM dashboard_sessions;\nDELETE FROM dashboard_users;\n"
+                "COPY dashboard_users (%s) FROM STDIN;\n%s\\.\nCOMMIT;\n" % (LOGIN_COLS, data), db=control.CONTROL_DB)
+    n = len([ln for ln in data.splitlines() if ln])
+    log("  dashboard logins: %d copied" % n)
+    return n
+
+
 # ---------------------------------------------------------------------------------------------------------
 # the Sent-mirror reconcile
 # ---------------------------------------------------------------------------------------------------------
@@ -279,6 +302,9 @@ def switch(src, dst, by="switch", allow_stranded=False, wait_running_s=180):
             n = N8n(dst, tid, pg=pb)
             n.unpublish(OFF)                       # what the dump held: already off; belt and braces
             write_site_state(pb, tid, "paused")
+
+        step("copy dashboard logins to %s" % dst)
+        report["logins"] = copy_logins(pa, pb)
 
         step("reconcile the Sent mirror on %s" % dst)
         for tid in moving:
@@ -424,6 +450,17 @@ def take_over_pc(force=False, source_dir=None, by="take_over_pc"):
         write_site_state(pg, tid, "paused")
         reconcile("pc", tid)
         moved.append(tid)
+    ctl = (manifest.get("control") or {}).get("file")
+    if ctl and os.path.isfile(os.path.join(src, ctl)):
+        # the backup's dashboard logins (scout_control.dump) replace the PC's, through a scratch database
+        scratch = control.CONTROL_DB + "__takeover"
+        pg.drop_db(scratch)
+        pg.ensure_db(scratch, control.OWNER)
+        try:
+            pg.restore(os.path.join(src, ctl), scratch)
+            copy_logins(pg, pg, src_db=scratch)
+        finally:
+            pg.drop_db(scratch)
     epoch = max(own["epoch"], int(manifest.get("epoch") or 0), cl["epoch"] if cl else 0) + 1
     enforce("pc", "active")
     lk = control.set_lock(pg, "active", epoch=epoch, peer=cloud, by=by,

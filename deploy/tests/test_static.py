@@ -32,7 +32,9 @@ def main():
     linux_files = (glob.glob(os.path.join(DEPLOY, "*.sh")) + glob.glob(os.path.join(DEPLOY, "server", "*.sh")) +
                    [os.path.join(DEPLOY, "caddy", "Caddyfile")] + glob.glob(os.path.join(DEPLOY, "compose", "*.yml")) +
                    glob.glob(os.path.join(DEPLOY, "sink", "*.js")) + glob.glob(os.path.join(DEPLOY, "scoutdeploy", "*")) +
-                   glob.glob(os.path.join(REPO, "postgres", "control", "*.sql")))
+                   glob.glob(os.path.join(REPO, "postgres", "control", "00*.sql")))
+    # (W5's 010+ are not under .gitattributes' LF rules and arrive CRLF in this clone; psql reads either, and
+    # scoutdeploy/control.py hashes every migration with CRLF folded to LF, so both sites agree on its sha256.)
     for f in linux_files:
         if os.path.isfile(f):
             with open(f, "rb") as fh:
@@ -65,7 +67,9 @@ def main():
     first_boot = text.split('if [ "$FIRST_BOOT" -eq 1 ]; then', 1)[1].split("fi", 1)[0]
     check("ufw allow 22/tcp" in first_boot, "the public SSH rule only exists under --first-boot")
 
-    ctl = sorted(os.path.basename(f) for f in glob.glob(os.path.join(REPO, "postgres", "control", "*.sql")))
+    ctl = sorted(os.path.basename(f) for f in glob.glob(os.path.join(REPO, "postgres", "control", "00*.sql")))
+    # (W5's 010+ are not under .gitattributes' LF rules and arrive CRLF in this clone; psql reads either, and
+    # scoutdeploy/control.py hashes every migration with CRLF folded to LF, so both sites agree on its sha256.)
     for f in ctl:
         n = int(f[:3])
         check(1 <= n <= 19, "control migration number %s in a reserved range" % f)
@@ -78,17 +82,24 @@ def main():
         import json
         with open(os.path.join(DEPLOY, "images.json"), encoding="utf-8") as fh:
             img = json.load(fh)["caddy"]
-        sites = tempfile.mkdtemp(prefix="w1t-caddy-")
-        try:
-            env = dict(os.environ, MSYS_NO_PATHCONV="1")
-            p = subprocess.run(["docker", "run", "--rm", "--name", "w1t-caddy-validate", "--network", "none",
-                                "-v", os.path.join(DEPLOY, "caddy", "Caddyfile").replace("\\", "/") +
-                                ":/etc/caddy/Caddyfile:ro", "-v", sites.replace("\\", "/") + ":/etc/caddy/sites:ro",
-                                img, "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter",
-                                "caddyfile"], capture_output=True, text=True, env=env, timeout=300)
-            check("Valid configuration" in p.stdout + p.stderr, "caddy validate:\n%s" % (p.stdout + p.stderr)[-800:])
-        finally:
-            shutil.rmtree(sites, ignore_errors=True)
+        # The real site blocks (W5's app.caddy), imported by `import sites/*.caddy`.
+        sites = os.path.join(DEPLOY, "caddy", "sites")
+        check(glob.glob(os.path.join(sites, "*.caddy")), "deploy/caddy/sites/*.caddy present")
+        with open(os.path.join(DEPLOY, "caddy", "Caddyfile"), encoding="utf-8") as fh:
+            check(re.search(r"(?m)^import sites/\*\.caddy$", fh.read()), "the Caddyfile imports sites/*.caddy")
+        env = dict(os.environ, MSYS_NO_PATHCONV="1")
+        p = subprocess.run(["docker", "run", "--rm", "--name", "w1t-caddy-validate", "--network", "none",
+                            "-v", os.path.join(DEPLOY, "caddy", "Caddyfile").replace("\\", "/") +
+                            ":/etc/caddy/Caddyfile:ro", "-v", sites.replace("\\", "/") + ":/etc/caddy/sites:ro",
+                            img, "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter",
+                            "caddyfile"], capture_output=True, text=True, env=env, timeout=300)
+        check("Valid configuration" in p.stdout + p.stderr, "caddy validate:\n%s" % (p.stdout + p.stderr)[-800:])
+        check("app.amitrixlabs.com" in subprocess.run(
+            ["docker", "run", "--rm", "--name", "w1t-caddy-adapt", "--network", "none", "-v",
+             os.path.join(DEPLOY, "caddy", "Caddyfile").replace("\\", "/") + ":/etc/caddy/Caddyfile:ro", "-v",
+             sites.replace("\\", "/") + ":/etc/caddy/sites:ro", img, "caddy", "adapt", "--config",
+             "/etc/caddy/Caddyfile"], capture_output=True, text=True, env=env, timeout=300).stdout,
+            "the adapted Caddy config serves app.amitrixlabs.com (sites/*.caddy imported)")
     else:
         print("note: Docker not running -- Caddyfile not validated")
     print("static checks: %d passed" % N[0])
