@@ -25,3 +25,28 @@ generated workflows.
 Client zero (D4). Until `tenants/amitrix/secrets.env` exists, its secrets come from the root `.env` under their
 pre-tenancy names (`docs/tenancy.md` section 4). Its `tenant.json` holds only what is already public in
 `NovaScout_MasterRef.md` section 5.
+
+## Build, migrate, sync, provision (W2)
+
+All from the repo root; `<site>` is `pc`, `cloud` or `sim`.
+
+```
+python postgres/migrate.py --tenant <id> --site <site> --create --set-passwords   # roles, db_<id>, 001..N
+python n8n/sendtrack/sync_settings.py --tenant <id> --site <site>                 # tenant.json -> settings
+python n8n/build_tenant.py --tenant <id> --site <site>                            # build/<site>/<id>/workflows/
+python n8n/sendtrack/provision_credentials.py --tenant <id> --site <site>         # Postgres, SMTP, IMAP in its n8n
+python n8n/drafting/provision_anthropic_credential.py --tenant <id> --site <site> # optional
+```
+
+- `migrate.py` keeps a `schema_migrations` table; `--baseline` marks 001–033 applied on an existing database
+  (amitrix's restored dump; add `--adopt` to hand its objects to `t_amitrix_owner`); `--dry-run` shows the plan.
+  The container is `SCOUT_PG_CONTAINER` or the site's `<prefix>-base-postgres-1`; the live `nova-scout-*` stack
+  is refused.
+- A stage build reads the tenant from `SCOUT_TENANT` / `SCOUT_SITE` and writes to `SCOUT_BUILD_OUT`. With neither
+  set it is amitrix on pc and rewrites the committed `n8n/workflows/` exactly as before. For any other tenant no
+  `NOVASCOUT_*` variable and no root `.env` is read (rule T7), and amitrix's identity in the shared templates and
+  the Master Ref is replaced by the tenant's (`tenant.personalise`); `build_tenant.py` refuses a set that still
+  carries it.
+- The sync never writes `settings.site_state` (deploy/ does). For a clinical tenant other than amitrix it also
+  re-signs the `niches` rows. Without `--tenant` every script behaves as before tenancy (amitrix's current stack).
+- Tests: `python run_tests.py -k tenancy`.
