@@ -54,7 +54,7 @@ import cache_report  # noqa: E402  (reads Sonnet usage out of n8n's execution da
 PG = os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1")
 N8N = os.environ.get("NOVASCOUT_N8N_CONTAINER", "nova-scout-n8n-1")
 PGUSER = os.environ.get("POSTGRES_USER", "novascout")
-REAL = "novascout"
+REAL = os.environ.get("NOVASCOUT_PG_DB", "novascout")
 DRY = "novascout_dryrun"            # what the novascoutPgDry01 credential points at
 PG_DRY = {"postgres": {"id": "novascoutPgDry01", "name": "Postgres - novascout_dryrun (scratch)"}}
 MIGRATION = os.path.join(ROOT, "postgres", "migrations", "019_sites_and_smos.sql")

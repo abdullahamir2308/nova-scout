@@ -26,7 +26,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WF = os.path.join(HERE, "..", "..", "workflows")
-PG = "nova-scout-postgres-1"
+PG = os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1")
 
 
 def node(workflow, name):
@@ -89,7 +89,7 @@ SELECT row_to_json(t) FROM (%s) t;
 SELECT count(*) FROM reply_approvals WHERE kind = 'email-hold' AND used_at IS NULL AND expires_at > now();
 ROLLBACK;
 """ % (reminders, load)
-    p = subprocess.run(["docker", "exec", "-i", PG, "psql", "-U", "novascout", "-d", "novascout", "-X", "-q", "-At"],
+    p = subprocess.run(["docker", "exec", "-i", PG, "psql", "-U", os.environ.get("NOVASCOUT_PG_USER", "novascout"), "-d", os.environ.get("NOVASCOUT_PG_DB", "novascout"), "-X", "-q", "-At"],
                        input=sql, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
     if p.returncode:
         raise SystemExit("psql failed:\n" + p.stderr[-2000:])

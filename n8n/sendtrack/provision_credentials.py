@@ -23,9 +23,18 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# --- tenancy (W2) -------------------------------------------------------------------------------------------
+# `--tenant <id>` provisions that tenant's own n8n (tenants/provision.py: db_<id> as t_<id>_owner, the tenant's
+# mailbox from its secrets, a dry tenant into the sink; never the live nova-scout-* stack). Without it: the
+# pre-tenancy behaviour below, unchanged -- tenant amitrix's current stack, until cutover.
+if "--tenant" in sys.argv:
+    sys.path.insert(0, os.path.join(HERE, "..", ".."))
+    from tenants import provision  # noqa: E402
+    sys.exit(provision.main(sys.argv[1:], "mail"))
+# --- end tenancy --------------------------------------------------------------------------------------------
 ENV_FILE = os.environ.get("NOVASCOUT_ENV_FILE", os.path.join(HERE, "..", "..", ".env"))
-N8N = "nova-scout-n8n-1"
-PG = "nova-scout-postgres-1"
+N8N = os.environ.get("NOVASCOUT_N8N_CONTAINER", "nova-scout-n8n-1")
+PG = os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1")
 DRY_ONLY = "--dry-run-only" in sys.argv
 
 KEYS = ("NOVASCOUT_MAILBOX_ADDRESS", "NOVASCOUT_MAILBOX_PASSWORD", "NOVASCOUT_IMAP_HOST",

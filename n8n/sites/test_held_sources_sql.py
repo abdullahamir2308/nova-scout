@@ -19,8 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 MIGRATION = os.path.join(REPO, "postgres", "migrations", "026_held_sources.sql")
 MIG025 = os.path.join(REPO, "postgres", "migrations", "025_niches.sql")
-PG = "nova-scout-postgres-1"
-PGUSER = "novascout"
+PG = os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1")
+PGUSER = os.environ.get("NOVASCOUT_PG_USER", "novascout")
 SCRATCH = "novascout_heldsrc_test_%d" % os.getpid()
 HELD = "db-guard: source sites-overture is held by niche research_site (precision audit, 2026-10-30)"
 
@@ -35,7 +35,7 @@ def psql(db, sql, check=True):
 
 
 def dump(*args):
-    p = subprocess.run(["docker", "exec", PG, "pg_dump", "-U", PGUSER, "--no-owner"] + list(args) + ["novascout"],
+    p = subprocess.run(["docker", "exec", PG, "pg_dump", "-U", PGUSER, "--no-owner"] + list(args) + [os.environ.get("NOVASCOUT_PG_DB", "novascout")],
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
     if p.returncode:
         raise SystemExit("pg_dump failed:\n" + p.stderr[-1500:])

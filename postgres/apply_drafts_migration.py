@@ -24,8 +24,8 @@ import re
 import subprocess
 import sys
 
-PG = "nova-scout-postgres-1"
-PGUSER = "novascout"
+PG = os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1")
+PGUSER = os.environ.get("NOVASCOUT_PG_USER", "novascout")
 ALLOWED = ["approved_at", "approved_by", "hold_reason", "status"]
 
 
@@ -45,7 +45,7 @@ def main():
     ap.add_argument("--expect", default=None, help="comma-separated draft ids that must change ('' = none)")
     ap.add_argument("--expect-file", default=None, help="a file of draft ids, comma or whitespace separated")
     ap.add_argument("--apply", action="store_true", help="commit if the delta is the expected one")
-    ap.add_argument("--db", default="novascout")
+    ap.add_argument("--db", default=os.environ.get("NOVASCOUT_PG_DB", "novascout"))
     a = ap.parse_args()
     raw = a.expect if a.expect is not None else ""
     if a.expect_file:

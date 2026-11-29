@@ -49,17 +49,34 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT_DIR = os.environ.get("SENDTRACK_OUT", os.path.join(HERE, "..", "workflows"))
-MASTER_REF = os.environ.get(
-    "NOVASCOUT_MASTER_REF", os.path.join(HERE, "..", "..", "NovaScout_MasterRef.md")
+
+# --- tenancy (W2, docs/tenancy.md section 8b) ---------------------------------------------------------------
+# The tenant and site this build is for: SCOUT_TENANT / SCOUT_SITE, default amitrix on pc (n8n/workflows/,
+# byte-identical to before tenancy). For any other tenant nothing NOVASCOUT_* or in the root .env is read
+# (rule T7), the output goes to SCOUT_BUILD_OUT, and every source text is personalised from amitrix's identity
+# (the one the templates and the Master Ref are written in) to this tenant's before any check runs.
+_root = next((d for d in [os.path.join(HERE, "..", ".."), os.environ.get("SCOUT_REPO", "")]
+              + [os.path.join(os.getcwd(), *[".."] * _i) for _i in range(6)]
+              if d and os.path.isfile(os.path.join(d, "tenants", "tenant.py"))), None)
+if _root is None:  # a drift test may run a copy of this stage outside the repo; its cwd is inside it
+    raise SystemExit("tenants/tenant.py not found next to this stage or above the working directory "
+                     "(set SCOUT_REPO to the repo root)")
+sys.path.append(os.path.abspath(_root))
+from tenants import tenant as _tenant  # noqa: E402
+TENANT_ID, SITE, TENANT = _tenant.build_target()
+_LEGACY = _tenant.is_legacy(TENANT_ID)
+OUT_DIR = _tenant.build_out_dir(TENANT_ID, SITE, os.environ.get("SENDTRACK_OUT"), os.path.join(HERE, "..", "workflows"))
+MASTER_REF = _tenant.legacy_env(
+    "NOVASCOUT_MASTER_REF", os.path.join(HERE, "..", "..", "NovaScout_MasterRef.md"), TENANT_ID
 )
-COMPOSE = os.environ.get("NOVASCOUT_COMPOSE", os.path.join(HERE, "..", "..", "docker-compose.yml"))
+COMPOSE = _tenant.legacy_env("NOVASCOUT_COMPOSE", os.path.join(HERE, "..", "..", "docker-compose.yml"), TENANT_ID)
+# --- end tenancy ------------------------------------------------------------------------------------------
 # Two of drafting's files are embedded verbatim: code_template.js's rules (the
 # follow-up templates and the gate, since 2026-10-19) and code_assemble.js's
 # rules (the Reply Assistant's claim checks). template_spec.py checks the
 # templates against Section 9.
-DRAFTING_DIR = os.environ.get("NOVASCOUT_DRAFTING_DIR", os.path.join(HERE, "..", "drafting"))
-ENV_FILE = os.environ.get("NOVASCOUT_ENV_FILE", os.path.join(HERE, "..", "..", ".env"))
+DRAFTING_DIR = _tenant.legacy_env("NOVASCOUT_DRAFTING_DIR", os.path.join(HERE, "..", "drafting"), TENANT_ID)
+ENV_FILE = _tenant.legacy_env("NOVASCOUT_ENV_FILE", os.path.join(HERE, "..", "..", ".env"), TENANT_ID)
 VARIANTS_OUT = os.environ.get("SENDTRACK_VARIANTS_OUT", "")
 DRYRUN_NOW = os.environ.get("SENDTRACK_DRYRUN_NOW", "")
 FIXTURES = os.environ.get("SENDTRACK_FIXTURES", "")
@@ -71,12 +88,12 @@ SENDREPLY_SINK_URL = os.environ.get("SENDTRACK_SENDREPLY_SINK_URL", "http://127.
 
 def js(name):
     with io.open(os.path.join(HERE, name), encoding="utf-8") as fh:
-        return fh.read()
+        return _tenant.personalise(fh.read(), TENANT)  # tenancy (W2): identity of a non-amitrix tenant
 
 
 def _read(path):
     with io.open(path, encoding="utf-8") as fh:
-        return fh.read()
+        return _tenant.personalise(fh.read(), TENANT)  # tenancy (W2): identity of a non-amitrix tenant
 
 
 PG_CRED = {"postgres": {"id": "novascoutPg01", "name": "Postgres - novascout"}}
@@ -125,10 +142,12 @@ def _env_file_values(path, keys):
     return vals
 
 
-_FILE_SETTINGS = _env_file_values(ENV_FILE, _BUILD_SETTINGS)
+_FILE_SETTINGS = _env_file_values(ENV_FILE, _BUILD_SETTINGS) if _LEGACY else {}
 
 
 def _setting(key):
+    if not _LEGACY:  # tenancy (W2): any tenant but amitrix reads its tenant.json only (rule T7)
+        return _tenant.build_setting(TENANT, key)
     v = os.environ.get(key, "").strip()
     if v:
         return v
@@ -346,8 +365,8 @@ def load_index_countries():
     land in leads.country. Committed precisely so this question -- does every
     country the pipeline can ingest have a clock? -- is answerable offline:
     ichgcp.net 403s the dev machine, so nothing here may ask it."""
-    root = os.path.abspath(os.environ.get(
-        "NOVASCOUT_SCRAPER_ROOT", os.path.join(HERE, "..", "..")))
+    root = os.path.abspath(_tenant.legacy_env(  # tenancy (W2): rule T7
+        "NOVASCOUT_SCRAPER_ROOT", os.path.join(HERE, "..", ".."), TENANT_ID))
     if root not in sys.path:
         sys.path.insert(0, root)
     from scraper import geography as geo
@@ -3117,7 +3136,7 @@ def load_niche_identities():
     SITE_SIGN_OFF): 'Cheers!', the sender's name, its own title. The name must be
     NOVASCOUT_SENDER_NAME -- one sender, two titles -- and the title must not be
     the CRO one (the niche row's sender_title, migration 025, says the same)."""
-    src = io.open(os.path.join(DRAFTING_DIR, "code_site_template.js"), encoding="utf-8").read()
+    src = _read(os.path.join(DRAFTING_DIR, "code_site_template.js"))
     m = re.search(r"const SITE_SIGN_OFF = (\[[^\]]*\]);", src)
     assert m, "SITE_SIGN_OFF not found in n8n/drafting/code_site_template.js"
     sign = json.loads(m.group(1))

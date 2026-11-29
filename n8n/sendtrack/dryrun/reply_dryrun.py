@@ -46,15 +46,15 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 SENDTRACK = os.path.dirname(HERE)
 REPO = os.path.dirname(os.path.dirname(SENDTRACK))
-N8N = "nova-scout-n8n-1"
-PG = "nova-scout-postgres-1"
-PGUSER = "novascout"
+N8N = os.environ.get("NOVASCOUT_N8N_CONTAINER", "nova-scout-n8n-1")
+PG = os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1")
+PGUSER = os.environ.get("NOVASCOUT_PG_USER", "novascout")
 # DRY must be exactly "novascout_dryrun" -- the pre-provisioned n8n credential
 # "Postgres - novascout_dryrun (scratch)" (novascoutPgDry01, PG_DRY in
 # build_workflow.py) is pointed at that literal database name and cannot be
 # parameterised from here. The same name dryrun.py uses -- do not run both
 # harnesses against the same n8n instance at once.
-REAL, BASE, DRY = "novascout", "novascout_replydry_base", "novascout_dryrun"
+REAL, BASE, DRY = os.environ.get("NOVASCOUT_PG_DB", "novascout"), "novascout_replydry_base", "novascout_dryrun"
 SMTP_SINK_DIR, SMTP_SINK_JS = "/tmp/novascout_reply_smtp_sink", "/tmp/novascout_reply_smtp_sink.js"
 HTTP_SINK_DIR, HTTP_SINK_JS = "/tmp/novascout_reply_http_sink", "/tmp/novascout_reply_http_sink.js"
 HTTP_SINK_PORT = 18766

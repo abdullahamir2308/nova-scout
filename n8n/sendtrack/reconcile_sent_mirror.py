@@ -58,7 +58,7 @@ def args():
 
 
 def psql(sql, csv_out=False):
-    cmd = ["docker", "exec", "-i", PG, "psql", "-U", "novascout", "-d", DB, "-X", "-q", "-v", "ON_ERROR_STOP=1"]
+    cmd = ["docker", "exec", "-i", PG, "psql", "-U", os.environ.get("NOVASCOUT_PG_USER", "novascout"), "-d", DB, "-X", "-q", "-v", "ON_ERROR_STOP=1"]
     cmd += ["--csv"] if csv_out else ["-At"]
     p = subprocess.run(cmd, input=sql, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
                        errors="replace")

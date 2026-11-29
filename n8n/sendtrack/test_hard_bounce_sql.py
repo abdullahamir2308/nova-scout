@@ -30,8 +30,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 WORKFLOW = os.path.join(HERE, "..", "workflows", "mailbox-watch.json")
 MIGRATION = os.path.join(REPO, "postgres", "migrations", "022_hard_bounces.sql")
-PG = "nova-scout-postgres-1"
-PGUSER = "novascout"
+PG = os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1")
+PGUSER = os.environ.get("NOVASCOUT_PG_USER", "novascout")
 SCRATCH = "novascout_bouncesql_test_%d" % os.getpid()
 ZOHO = "Mail Delivery Subsystem <mailer-daemon@mail.zoho.com>"
 
@@ -59,7 +59,7 @@ def migration():
 
 def create_scratch(mig):
     psql("postgres", "DROP DATABASE IF EXISTS %s WITH (FORCE);\nCREATE DATABASE %s;" % (SCRATCH, SCRATCH))
-    schema = subprocess.run(["docker", "exec", PG, "pg_dump", "-U", PGUSER, "--schema-only", "--no-owner", "novascout"],
+    schema = subprocess.run(["docker", "exec", PG, "pg_dump", "-U", PGUSER, "--schema-only", "--no-owner", os.environ.get("NOVASCOUT_PG_DB", "novascout")],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
     if schema.returncode:
         raise SystemExit("pg_dump --schema-only failed:\n" + schema.stderr[-1500:])

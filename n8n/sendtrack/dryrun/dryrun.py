@@ -34,10 +34,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SENDTRACK = os.path.dirname(HERE)
-N8N = "nova-scout-n8n-1"
-PG = "nova-scout-postgres-1"
-PGUSER = "novascout"
-REAL, BASE, DRY = "novascout", "novascout_dryrun_base", "novascout_dryrun"
+N8N = os.environ.get("NOVASCOUT_N8N_CONTAINER", "nova-scout-n8n-1")
+PG = os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1")
+PGUSER = os.environ.get("NOVASCOUT_PG_USER", "novascout")
+REAL, BASE, DRY = os.environ.get("NOVASCOUT_PG_DB", "novascout"), "novascout_dryrun_base", "novascout_dryrun"
 SINK_DIR, SINK_JS = "/tmp/novascout_sink", "/tmp/novascout_smtp_sink.js"
 SCRATCH = tempfile.mkdtemp(prefix="novascout-dryrun-")
 KEEP = "--keep" in sys.argv

@@ -33,8 +33,23 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
-MASTER_REF = os.environ.get("NOVASCOUT_MASTER_REF", os.path.join(REPO, "NovaScout_MasterRef.md"))
-OUT = os.environ.get("INGESTION_OUT", os.path.join(REPO, "n8n", "workflows", "ingestion-ichgcp.json"))
+# --- tenancy (W2, docs/tenancy.md section 8b) ---------------------------------------------------------------
+# The tenant and site this build is for: SCOUT_TENANT / SCOUT_SITE, default amitrix on pc (n8n/workflows/,
+# byte-identical to before tenancy). For any other tenant nothing NOVASCOUT_* is read (rule T7) and the output
+# goes to SCOUT_BUILD_OUT.
+_root = next((d for d in [REPO, os.environ.get("SCOUT_REPO", "")]
+              + [os.path.join(os.getcwd(), *[".."] * _i) for _i in range(6)]
+              if d and os.path.isfile(os.path.join(d, "tenants", "tenant.py"))), None)
+if _root is None:  # a drift test may run a copy of this stage outside the repo; its cwd is inside it
+    raise SystemExit("tenants/tenant.py not found next to this stage or above the working directory "
+                     "(set SCOUT_REPO to the repo root)")
+sys.path.append(os.path.abspath(_root))
+from tenants import tenant as _tenant  # noqa: E402
+TENANT_ID, SITE, TENANT = _tenant.build_target()
+MASTER_REF = _tenant.legacy_env("NOVASCOUT_MASTER_REF", os.path.join(REPO, "NovaScout_MasterRef.md"), TENANT_ID)
+OUT = _tenant.build_out_file(TENANT_ID, SITE, "ingestion-ichgcp.json", os.environ.get("INGESTION_OUT"),
+                             os.path.join(REPO, "n8n", "workflows"))
+# --- end tenancy ------------------------------------------------------------------------------------------
 
 WORKFLOW_ID = "ingestionIchgcp01"
 WORKFLOW_NAME = "Ingestion - ICH GCP"

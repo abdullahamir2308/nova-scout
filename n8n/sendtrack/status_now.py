@@ -21,7 +21,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEND_JSON = os.path.join(HERE, "..", "workflows", "send.json")
-PG = "nova-scout-postgres-1"
+PG = os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1")
 
 with io.open(SEND_JSON, encoding="utf-8") as fh:
     wf = json.load(fh)
@@ -35,7 +35,7 @@ sql = (sql.replace("$1", "''").replace("$2", str(int(cfg["min_gap_min"])))
        .replace("$3", repr(float(cfg["send_probability"]))).replace("$4", str(int(cfg["brake_days"]))))
 # Belt and braces: the session is read-only, so even a changed query could not write.
 p = subprocess.run(
-    ["docker", "exec", "-i", PG, "psql", "-U", "novascout", "-d", "novascout", "-X", "-q", "-At",
+    ["docker", "exec", "-i", PG, "psql", "-U", os.environ.get("NOVASCOUT_PG_USER", "novascout"), "-d", os.environ.get("NOVASCOUT_PG_DB", "novascout"), "-X", "-q", "-At",
      "-v", "ON_ERROR_STOP=1"],
     input="SET default_transaction_read_only = on;\nSELECT row_to_json(t) FROM (" + sql.rstrip().rstrip(";") + ") t;",
     stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")

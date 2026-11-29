@@ -130,9 +130,9 @@ def main():
     ap.add_argument("--runs", type=int, default=200)
     ap.add_argument("--up", default="05:40-22:40")
     ap.add_argument("--site-per-day", type=float, default=0)
-    ap.add_argument("--db", default="novascout")
+    ap.add_argument("--db", default=os.environ.get("NOVASCOUT_PG_DB", "novascout"))
     a = ap.parse_args()
-    res = subprocess.run(["docker", "exec", "-i", "nova-scout-postgres-1", "psql", "-U", "novascout", "-d", a.db, "-At",
+    res = subprocess.run(["docker", "exec", "-i", os.environ.get("NOVASCOUT_PG_CONTAINER", "nova-scout-postgres-1"), "psql", "-U", os.environ.get("NOVASCOUT_PG_USER", "novascout"), "-d", a.db, "-At",
                           "-v", "ON_ERROR_STOP=1", "-c", "SET default_transaction_read_only = on;", "-c", QUEUE_SQL],
                          capture_output=True, text=True, encoding="utf-8")
     if res.returncode:
