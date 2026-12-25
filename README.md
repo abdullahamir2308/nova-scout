@@ -56,3 +56,5 @@ powershell -ExecutionPolicy Bypass -File .\run-all.ps1 -SkipPreflight
 claude --resume 24addfde-1f53-4f55-9e27-7b6dd265d78c
 
 claude --resume b943fe7a-8ac5-4420-8bf9-98322a2f0b64
+
+claude --dangerously-skip-permissions --resume 327fc112-890b-4cb1-aefb-9db4043f3660
