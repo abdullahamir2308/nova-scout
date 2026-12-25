@@ -11,6 +11,7 @@
 > **2026-11-01 (operator brief, dashboard v1):** a read-only Grafana page on this PC (§2, §3 pins, §9 "Dashboard") reading only database views in schema `metrics` through the role `nova_dashboard` (migration `033`), and the operator's reply-outcome tag `inbound_messages.reply_outcome` (migration `032`, set in NocoDB). No change to sending.
 > **2026-11-01 (later, operator brief, clean-ups):** every published port is bound to `127.0.0.1` (§3 "Published ports"); Trialsites (`trialsites0001`) is unpublished until the operator re-enables it (§9 Workflow 1b, §13); the 15 approved site drafts written with a website city before the facility-city fix were redrafted (`docs/research_site_niche.md` §7.8). §13 rows updated.
 > **2026-11-03 (operator brief, dashboard v1.1):** a custom page on this PC, `http://127.0.0.1:3001` (§2, §3 "Published ports", §9 "Dashboard"), shows the design in `dashboard/design/reference.html` with live numbers from the same `metrics` views and the same read-only role; Grafana stays as the detailed view, unchanged. No change to sending, the views or the role.
+> **2026-11-28 → 12-25 (operator brief, docs/CLOUD_PLAN.md):** Scout becomes multi-tenant and cloud-ready as a managed service (beta) — tenant `amitrix` is client zero; PC mode stays the default until a VPS is bought. Contract `docs/tenancy.md`; new §14 below. Everything in §1–§13 is unchanged for tenant `amitrix` except: every sending workflow also refuses unless its database says `settings.site_state = 'active'` (fail-closed, §14), and Enrichment/Scoring skip a batch cleanly when Ollama does not answer (§14).
 > **The build scripts parse this file.** Do not reword these blocks without changing the generator and its drift-guard test together: the §3 reply-model line; the §4 website-lookup table and cap; the §5 warm-up table, URL cap, retired opt-out sentence and opt-out keywords; in §9, Workflow 3's company-type disqualifier sentence, weights table, Trialsites bands table, taxonomy list and the "Apollo lookup for leads scoring ≥ N only" sentence, Workflow 4's "**No model call** in Drafting" sentence, first-touch template, SMYKM block and its arm/order/area-cap sentences, and Workflow 6's follow-up templates, its opt-out-detection, follow-up and health-check sentences, the safety-brake sentence and the weekend-sending sentence, and the Dashboard's A/B sample sentence (`dashboard/build_dashboard.py`); and in §12, the geography lines, the excluded list and the clock table. After any edit run the drift-guard suites (`n8n/*/test_drift_guards.py`, `scraper/test_geography.py`, `scraper/test_shards.py`).
 
 ---
@@ -258,7 +259,7 @@ Sources → 1 Ingest → 2 Enrich → 3 Score → [Apollo] → 4 Draft → 5 App
 
 ## 8. Database Schema
 
-**Location:** the single Postgres container hosts two databases — `n8n` (n8n's own state, owned by n8n; never point application workflows at it) and `novascout` (everything below). Migrations `001`–`033` are applied by hand. **Rules live on the tables, not only in the workflows** (migration `006`/`014` principle): a rule on `drafts` or `claims_library` holds for every writer, including the NocoDB grid and psql.
+**Location:** the single Postgres container hosts two databases — `n8n` (n8n's own state, owned by n8n; never point application workflows at it) and `novascout` (everything below). Migrations `001`–`033` are applied by hand. Since the cloud plan (§14) every tenant has its own databases (`db_<id>`, `n8n_<id>`), and `postgres/migrate.py --tenant <id>` applies `034`+ (with a `schema_migrations` table; `--baseline` marks `001`–`033` on an existing database). **Rules live on the tables, not only in the workflows** (migration `006`/`014` principle): a rule on `drafts` or `claims_library` holds for every writer, including the NocoDB grid and psql.
 
 ```sql
 leads
@@ -1000,6 +1001,68 @@ Status as last recorded 2026-10-28, plus three dashboard rows of 2026-11-01 and 
 | **A country the directory starts listing after 2026-10-06 has no clock yet.** The build checks only the committed snapshot. It fails safe (the template draft is held `no-send-clock`, nothing sent). Refresh the snapshot from a plan run's artifact, add the country to §12's table and to `code_decide.js`, rebuild, and re-queue the lead to `contact_found` | Abdullah | A new directory country reaching a draft |
 | ~~Sync NocoDB's metadata~~ — **synced 2026-11-01** (dashboard v1: every table and column through migration `032` is in NocoDB; the diff was additive only). Still open: filter the review grid to `status = pending` to make it the exceptions queue | Abdullah | — |
 | **Re-queue recipes** (after an Apollo plan upgrade or a manual `leads` edit): `DELETE FROM contact_attempts`; `DELETE FROM contacts WHERE apollo_id IS NULL AND email IS NULL AND linkedin_url IS NOT NULL`; delete an `ingest_log` row to force a re-ingest of that CSV version | Abdullah | Re-queueing |
+
+---
+
+## 14. Multi-tenant managed service (beta) — docs/CLOUD_PLAN.md
+
+**What and where.** The decisions are in `docs/CLOUD_PLAN.md` (D1–D9, not re-decided here); the frozen names,
+files, settings and ports are `docs/tenancy.md`; operations are `docs/RUNBOOK.md`; buying the server is
+`docs/GO_CLOUD.md`. Clients never get n8n or NocoDB; they read a dashboard at `app.amitrixlabs.com` (cloud only).
+
+**Tenants.** One directory per tenant under `tenants/` (`tenant.json`, git-ignored `secrets.env`, keys
+`TENANT_<ID>_…`); only `_template/` and `amitrix/` are committed (the repository is public). Ids
+`^[a-z][a-z0-9]{2,19}$`; `dry…` ids are dry-run tenants that may only reach an SMTP sink. Each tenant has its own
+Postgres databases `db_<id>` / `n8n_<id>`, roles `t_<id>_owner` / `t_<id>_dash`, its own n8n (port 5678 + slot;
+`amitrix` is slot 0, so the n8n MCP keeps `127.0.0.1:5678`), its own `imap-health` / `smtp-send` sidecars and its
+own Zoho mailbox. A tenant's containers reach Postgres and their own sidecars, never another tenant's.
+
+**Builds.** Every stage build reads `SCOUT_TENANT` / `SCOUT_SITE` (default `amitrix` / `pc`, which rebuilds
+`n8n/workflows/*.json` byte-identically) and writes to `SCOUT_BUILD_OUT` for any other target;
+`python n8n/build_tenant.py --tenant <id> --site <site>` builds one tenant's set. Rule T7: no build or script reads
+a `NOVASCOUT_*` variable or the root `.env` for any tenant but `amitrix`. `market: clinical` uses §9's builders;
+`market: b2b` uses `n8n/b2b/` (CSV and Overture ingestion `ingestCsv01` / `ingestOverture01`, ICP-driven
+enrichment and scoring that drop non-fits, a generic first touch and follow-ups whose fact slots are only
+verified facts, claims only from that tenant's `claims_library`; migrations `050`–`052`, niche `accounts`).
+
+**Sites and the lock.** Sites `pc`, `cloud` and `sim` (a second stack on the PC for tests). Exactly one is active:
+`scout_control.site_lock`, plus `settings.site_state` in every tenant database. **Send, both Follow-Ups, Send
+Reply, the Reply Assistant and the Daily Digest refuse unless `site_state = 'active'`; a missing row refuses**
+(migration `040`). A standby site also has every sending and pipeline workflow unpublished. Switching is
+`deploy/scout.py` (`switch-to-cloud`, `switch-to-pc`, `take-over-pc --force`, `cloud-up`), which pauses both sites
+first and leaves both paused on any failure.
+
+**Opt-out line (client tenants, D9).** `If this isn't relevant, reply 'no' and I won't email again.` is the last
+line of every client email, after the signature and one blank line; every template lane bakes it in; Send refuses
+a client body whose last line is not exactly `settings.opt_out_text`; Mailbox Watch strips it from quoted text
+before looking for opt-out words. Tenant `amitrix` keeps §5's no-opt-out-sentence rule (`opt_out.enabled: false`).
+
+**Mail per tenant.** The warm-up of §5 is counted per mailbox from that mailbox's first external send
+(`settings.warmup_start` NULL), or from a pinned date (`amitrix`: 2026-09-15, unchanged); `settings.daily_cap`
+never exceeds §5's ceiling. Zoho hosts come from the tenant's region; only the `.com` hosts are confirmed on
+Zoho's own pages, so confirm a client's region hosts in their account settings at onboarding.
+
+**GPU gate and nudge (§5 of the plan).** Before every Enrichment or Scoring batch, `GET <ollama>/api/version`
+must answer within `settings.gpu_probe_timeout_s` (default 3); otherwise the run ends successfully with the leads
+still queued. The Daily Digest shows "N leads waiting for the GPU"; `gpunudge01` emails the operator once a day at
+most when the backlog passes `gpu_backlog_threshold` (200) or is older than `gpu_backlog_max_age_days` (3)
+(migration `045`). In cloud mode Ollama is the PC over WireGuard (`10.77.0.2:11434`; `pc/`, `deploy/wireguard/`).
+The hosted-model fallback (`settings.model_source = 'api'`) exists but is off and makes no call.
+
+**Dashboard.** `dashboard/web/server.py` has two modes: the single-tenant page this PC has run since v1.1
+(unchanged), and `SCOUT_DASHBOARD_MODE=tenants`: e-mail + password sign-in (scrypt), server-side sessions,
+rate-limited login, a client session reading only its tenant as `t_<id>_dash`, the operator able to switch tenants,
+a standby banner from `site_lock`; users in `scout_control.dashboard_users` (control migration `010`), managed with
+`dashboard/manage_users.py`. Read-only: no control over data or workflows (n8n licence, plan §3).
+
+**Infrastructure.** `deploy/` renders the same compose sources for every site from `deploy/sites/<site>.json` and
+the tenants; every port binds `127.0.0.1` except Caddy's 80/443 and WireGuard (cloud only); images are pinned as
+in §3. Daily `pg_dump` per tenant database on the active site, 14 days kept; the PC pulls copies in cloud mode;
+monitoring emails the operator when a tenant's n8n, Postgres or sidecar is down.
+
+**Status (2026-12-25).** Built, merged and tested on the PC (sandbox stacks and the simulated `sim` site). Not yet
+done: moving the live `amitrix` pipeline onto the new stack (the operator decides when; it writes
+`site_state = 'active'` in the same step, or nothing sends), and anything on a real server (`docs/GO_CLOUD.md`).
 
 ---
 
