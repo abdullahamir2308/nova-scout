@@ -23,14 +23,19 @@ import os
 import shlex
 
 from . import control, sites
-from .common import DEPLOY, REPO, DeployError, log, secrets_dir, tenant, write_private
+from .common import DEPLOY, REPO, DeployError, backup_root, log, secrets_dir, tenant, write_private
 from .generate import base_secrets_path, ensure_base_secrets
 from .pg import Pg
 
 REMOTE_REPO = "/opt/scout"
+WG_CONF = os.path.join(DEPLOY, "wireguard", "generated", "wg0.conf")      # deploy/wireguard/generate.py
+WG_INSTALL = os.path.join(DEPLOY, "wireguard", "install_server.sh")
+DRY_NEWEST = "daily-NEWEST"   # dry-run stand-in; a real run resolves the PC's newest backup first
 
 
-def plan(host, deploy_user="deploy", site="cloud", wg=None):
+def plan(host, deploy_user="deploy", site="cloud", wg=None, newest=DRY_NEWEST):
+    """`newest`: the name of the PC backup directory to restore (switch.latest_backup("pc")), resolved by
+    cloud_up() BEFORE anything runs, so a PC without a backup fails before the server is touched."""
     wg = wg or sites.config(site).get("wireguard") or {}
     wg_subnet = ".".join(str(wg.get("server_ip", "10.77.0.1")).split(".")[:3]) + ".0/24"
     wg_port = int(wg.get("port", 51820))
@@ -38,6 +43,10 @@ def plan(host, deploy_user="deploy", site="cloud", wg=None):
     tids = tenant.list_tenants(site)
     steps = [
         ("check SSH as root", ["ssh", "-o", "StrictHostKeyChecking=accept-new", root, "true"]),
+        ("copy the WireGuard server config and installer",
+         ["scp", WG_CONF, WG_INSTALL, root + ":/root/"]),
+        ("install WireGuard (wg0, %s)" % wg.get("server_ip", "10.77.0.1"),
+         ["ssh", root, "sh /root/install_server.sh /root/wg0.conf && shred -u /root/wg0.conf"]),
         ("copy harden.sh", ["scp", os.path.join(DEPLOY, "server", "harden.sh"), root + ":/root/scout-harden.sh"]),
         ("harden (first boot, docker)", ["ssh", root, "bash /root/scout-harden.sh --deploy-user %s --pubkey-file "
                                          "/root/.ssh/authorized_keys --wg-port %d --wg-subnet %s --first-boot "
@@ -59,12 +68,12 @@ def plan(host, deploy_user="deploy", site="cloud", wg=None):
                                                     REMOTE_REPO, os.path.basename(base_secrets_path(site)))]),
         ("bring the site up, every tenant standby", ["ssh", dep, "cd %s && python3 deploy/scout.py up --site %s"
                                                      % (REMOTE_REPO, site)]),
-        ("copy the PC's newest backup", ["sh", "-c", "tar -C %s -cf - pc/<newest> | ssh %s 'tar -x -C "
-                                         "~/scout-backups'" % (shlex.quote(os.path.join(os.path.expanduser("~"),
-                                                                                         "scout-backups")), dep)]),
+        ("copy the PC's newest backup (%s)" % newest,
+         ["sh", "-c", "tar -C %s -cf - %s | ssh %s 'install -d ~/scout-backups && tar -x -C ~/scout-backups'"
+          % (shlex.quote(backup_root()), shlex.quote("pc/" + newest), dep)]),
         ("restore it into the standby cloud", ["ssh", dep, "cd %s && for t in %s; do python3 deploy/scout.py restore "
-                                               "--site %s --tenant $t --from ~/scout-backups/pc/<newest>; done"
-                                               % (REMOTE_REPO, " ".join(tids), site)]),
+                                               "--site %s --tenant $t --from ~/scout-backups/%s; done"
+                                               % (REMOTE_REPO, " ".join(tids), site, shlex.quote("pc/" + newest))]),
         ("cron: daily backup 03:15 UTC, monitor every 5 minutes",
          ["ssh", dep, "(crontab -l 2>/dev/null | grep -v scout.py; echo '15 3 * * * cd %s && python3 deploy/scout.py "
           "backup --site %s >> ~/scout-backup.log 2>&1'; echo '*/5 * * * * cd %s && python3 deploy/scout.py "
@@ -101,7 +110,16 @@ def cloud_up(host=None, site="cloud", dry_run=False, deploy_user="deploy"):
     for k, n in sorted(added.items()):
         log("  generated %s for %s (%d characters)" % (k, site, n))
     executed, printed = [], []
-    for what, cmd in plan(host or "<server-ip>", deploy_user, site):
+    newest = DRY_NEWEST
+    if not dry_run:
+        # Everything a real run needs, checked before the first remote command (no half-built server).
+        from .switch import latest_backup
+        newest = os.path.basename(latest_backup("pc"))      # raises DeployError when the PC has no backup
+        for need, how in ((WG_CONF, "python deploy/wireguard/generate.py --site %s" % site), (WG_INSTALL, "")):
+            if not os.path.isfile(need):
+                raise DeployError("%s is missing%s" % (need, (" -- run `%s` first" % how) if how else ""))
+        log("  restoring the PC's newest backup: %s" % newest)
+    for what, cmd in plan(host or "<server-ip>", deploy_user, site, newest=newest):
         if dry_run:
             printed.append(cmd)
             log("  [dry-run] %s: %s" % (what, " ".join(cmd)))

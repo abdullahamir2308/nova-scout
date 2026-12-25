@@ -49,7 +49,13 @@ def lock_of(site):
         pg = Pg(site)
         if not pg.ready() or not pg.db_exists(control.CONTROL_DB):
             return None
-        return control.get_lock(pg)
+        lk = control.get_lock(pg)
+        # W7: only the peer's own row counts. On the server the PC's endpoint is unknown, its Postgres container
+        # has the cloud's name, and the lookup lands on the cloud's OWN lock -- which then read as "the PC is
+        # active" and put the cloud on standby at every start. A row for another site means: not reached.
+        if lk is None or lk["site"] != site:
+            return None
+        return lk
     except Exception:  # noqa: BLE001 -- unreachable is an answer
         return None
 
@@ -392,6 +398,12 @@ def start_decision(site):
         return own["state"], "no peer exists"
     pl = lock_of(peer)
     if pl is None:
+        if site != "pc":
+            # W7: the server cannot normally reach the PC (home NAT); the PC is the side that asks at its own
+            # start (docs/tenancy.md section 6). A cloud restart keeps its own lock, or every reboot (unattended
+            # security upgrades included) would silently stop sending. A paused lock was handled above.
+            return own["state"], "%s is not reachable from here; keeping this site's own lock (%s, epoch %d)" % (
+                peer, own["state"], own["epoch"])
         return "standby", "%s is unreachable: never assume we may send" % peer
     if pl["state"] == "active" and pl["epoch"] >= own["epoch"]:
         return "standby", "%s is active (epoch %d)" % (peer, pl["epoch"])

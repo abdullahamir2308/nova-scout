@@ -18,6 +18,8 @@ from .pg import Pg, lit
 
 MIGRATE = os.path.join(REPO, "postgres", "migrate.py")          # W2
 BUILD_TENANT = os.path.join(REPO, "n8n", "build_tenant.py")     # W2
+SYNC_SETTINGS = os.path.join(REPO, "n8n", "sendtrack", "sync_settings.py")   # W2: tenant.json -> settings
+SEED_B2B = os.path.join(REPO, "n8n", "b2b", "seed_tenant.py")                 # W6: b2b niche + claims
 STANDBY_OFF = set(tenant.SENDING_SET) | set(tenant.PIPELINE_SET)
 
 
@@ -137,6 +139,14 @@ def new_tenant(site, tid, workflows_dir=None, import_workflows=True, publish=Tru
             env_extra[k] = os.environ[k]
     if migrate:
         run_optional(MIGRATE, ["--tenant", tid, "--site", site], "migrations", env_extra)
+        # W7: the runtime settings (operator address, opt-out line, caps, GPU gate...) -- without them a client
+        # tenant's Send refuses every email (fail-closed) -- and, for a b2b tenant, its niche and claims library.
+        # Both are idempotent (an unchanged re-run writes nothing). site_state is written below, never by the sync.
+        run_optional(SYNC_SETTINGS, ["--tenant", tid, "--site", site], "settings sync", env_extra)
+        if t.get("market") == "b2b":
+            run_optional(SEED_B2B, ["--tenant", tid, "--container", pg.container,
+                                    "--db", tenant.db_names(tid)["data"], "--user", pg.superuser],
+                         "b2b niche + claims seed", env_extra)
 
     state = own_state(site, pg)
     changed += write_site_state(pg, tid, state)

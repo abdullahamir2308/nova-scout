@@ -216,16 +216,19 @@ def main():
             return [json.loads(x) for x in p.stdout.splitlines() if x.strip()]
         n0 = len(sink_log())
         ign = []       # every base and tenant container is watched, the dashboard included
-        r = monitor.run_once("pc", confirm_after=1, ignore=ign)
+        # The host's own disk/memory are not under test here (the PC's D: was 88% full on 2026-12-25 and the
+        # monitor rightly alerted on it); only the containers are. Thresholds the host can never trip:
+        host_ok = {"disk_pct": 101, "mem_avail_pct": -1}
+        r = monitor.run_once("pc", confirm_after=1, ignore=ign, cfg_over=host_ok)
         assert r["checked"] and not r["problems"] and r["alert"] is None, r
         victim = "w1ta-t-%s-imap-health-1" % T
         subprocess.run(["docker", "stop", victim], capture_output=True)
-        r1 = monitor.run_once("pc", confirm_after=1, ignore=ign)
-        r2 = monitor.run_once("pc", confirm_after=1, ignore=ign)
+        r1 = monitor.run_once("pc", confirm_after=1, ignore=ign, cfg_over=host_ok)
+        r2 = monitor.run_once("pc", confirm_after=1, ignore=ign, cfg_over=host_ok)
         subprocess.run(["docker", "start", victim], capture_output=True)
         common.wait_for(lambda: monitor.container_problem("pc", victim) is None, 60, what="imap-health back")
-        r3 = monitor.run_once("pc", confirm_after=1, ignore=ign)
-        r4 = monitor.run_once("pc", confirm_after=1, ignore=ign)
+        r3 = monitor.run_once("pc", confirm_after=1, ignore=ign, cfg_over=host_ok)
+        r4 = monitor.run_once("pc", confirm_after=1, ignore=ign, cfg_over=host_ok)
         assert r1["alert"] == "problem" and r1["sent"], r1
         assert r2["alert"] is None, r2
         assert r3["alert"] == "recovered" and r3["sent"], r3
