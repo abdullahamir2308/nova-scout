@@ -436,11 +436,19 @@ def main():
     psql("postgres", "DROP DATABASE IF EXISTS %s WITH (FORCE);\nCREATE DATABASE %s;" % (SCRATCH, SCRATCH))
     failed = []
     try:
-        schema = subprocess.run(["docker", "exec", PG, "pg_dump", "-U", PGUSER, "--schema-only", "--no-owner", "novascout"],
+        schema = subprocess.run(["docker", "exec", PG, "pg_dump", "-U", PGUSER, "--schema-only", "--no-owner",
+                                 os.environ.get("NOVASCOUT_PG_DB", "novascout")],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
         if schema.returncode:
             raise SystemExit("pg_dump --schema-only failed:\n" + schema.stderr[-1500:])
         psql(SCRATCH, schema.stdout)
+        # Defence in depth: Decide must clamp daily_cap to Section 5's ceiling by itself. Since the cutover the
+        # live schema carries migration 034's settings_*_shape constraints, which would refuse the out-of-range
+        # and malformed values (80, 1000000, '15-09-2026') these checks store on purpose, so the scratch copy (only)
+        # drops every settings_*_shape constraint (settings_key_check stays: migration 040's checks use it).
+        psql(SCRATCH, "DO $$ DECLARE c text; BEGIN FOR c IN SELECT conname FROM pg_constraint WHERE conrelid = "
+                      "'settings'::regclass AND conname LIKE 'settings\\_%\\_shape' LOOP EXECUTE format("
+                      "'ALTER TABLE settings DROP CONSTRAINT %I', c); END LOOP; END $$;")
         print("migration 040")
         for label, ok, got in migration_checks():
             print("  %s %s%s" % ("ok  " if ok else "FAIL", label, "" if ok else "\n       got %r" % (got,)))

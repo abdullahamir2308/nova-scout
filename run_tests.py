@@ -5,7 +5,10 @@ the shipped workflow JSON. Never runs the dry runs (n8n/sendtrack/dryrun/*, n8n/
 import workflows into an n8n instance and are run on purpose, not as part of a suite.
 
 The *_sql.py suites create PID-named scratch databases in the Postgres container named by NOVASCOUT_PG_CONTAINER
-(default the live `nova-scout-postgres-1`) and drop them afterwards; they only read the live schema.
+(default the live `nova-scout-postgres-1`) and drop them afterwards; they only read the live schema. Since the
+W7 cutover (2026-12-25) the live data is `db_amitrix` in `scout-base-postgres-1`: when neither variable is set
+and that container is the one running, the *_sql / *_mutations suites (only) get NOVASCOUT_PG_CONTAINER and
+NOVASCOUT_PG_DB pointing at it; every other suite keeps the environment it had (some pin the legacy defaults).
 """
 import argparse
 import os
@@ -45,12 +48,31 @@ def run(path, timeout):
     cmd = [sys.executable if path.endswith(".py") else "node", os.path.basename(path)]
     t = time.time()
     try:
-        p = subprocess.run(cmd, cwd=os.path.join(ROOT, os.path.dirname(path)), capture_output=True, text=True,
+        base = os.path.basename(path)
+        env = dict(os.environ, **SQL_ENV) if SQL_ENV and ("_sql" in base or "mutations" in base) else None
+        p = subprocess.run(cmd, cwd=os.path.join(ROOT, os.path.dirname(path)), capture_output=True, text=True, env=env,
                            encoding="utf-8", errors="replace", timeout=timeout)
         ok, tail = p.returncode == 0, (p.stdout + p.stderr).strip().splitlines()[-3:]
     except subprocess.TimeoutExpired:
         ok, tail = False, ["timeout after %ds" % timeout]
     return ok, time.time() - t, tail
+
+
+SQL_ENV = {}
+
+
+def live_pg_defaults():
+    """After the cutover the old container is stopped and the live schema is db_amitrix in the new one."""
+    if os.environ.get("NOVASCOUT_PG_CONTAINER") or os.environ.get("NOVASCOUT_PG_DB"):
+        return
+    try:
+        names = subprocess.run(["docker", "ps", "--format", "{{.Names}}"], capture_output=True, text=True,
+                               timeout=30).stdout.split()
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    if "nova-scout-postgres-1" not in names and "scout-base-postgres-1" in names:
+        SQL_ENV.update(NOVASCOUT_PG_CONTAINER="scout-base-postgres-1", NOVASCOUT_PG_DB="db_amitrix")
+        print("SQL suites: live schema = db_amitrix in scout-base-postgres-1 (the old stack is not running)")
 
 
 def main():
@@ -59,6 +81,7 @@ def main():
     ap.add_argument("--no-build", action="store_true")
     ap.add_argument("--timeout", type=int, default=900)
     a = ap.parse_args()
+    live_pg_defaults()
     failed = []
     steps = ([] if a.no_build else [("build", b) for b in builds()]) + [("test", s) for s in suites()]
     for kind, path in steps:

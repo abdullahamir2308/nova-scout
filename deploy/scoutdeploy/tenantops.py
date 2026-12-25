@@ -99,6 +99,21 @@ def run_optional(script, argv, what, env_extra):
     return p
 
 
+def child_env(site, tid, cfg, superuser):
+    """The environment new-tenant's child scripts (migrate, settings sync, b2b seed, build) run with. The
+    NOVASCOUT_* pair matters for amitrix only: its scripts default to the pre-tenancy container AND database
+    (nova-scout-postgres-1 / novascout); on a deploy/ site both must be the site's (W7 cutover: without
+    NOVASCOUT_DB the settings sync looked for `novascout` in the new container). Other tenants never read
+    them (rule T7)."""
+    env = {"SCOUT_TENANT": tid, "SCOUT_SITE": site, "SCOUT_PG_CONTAINER": sites.pg_container(cfg),
+           "NOVASCOUT_PG_CONTAINER": sites.pg_container(cfg), "NOVASCOUT_DB": tenant.db_names(tid)["data"],
+           "SCOUT_PG_SUPERUSER": superuser}
+    for k in ("SCOUT_TENANTS_DIR", "SCOUT_SITES_DIR"):
+        if os.environ.get(k):
+            env[k] = os.environ[k]
+    return env
+
+
 def new_tenant(site, tid, workflows_dir=None, import_workflows=True, publish=True, migrate=True):
     tenant.validate_id(tid)
     t = tenant.load(tid, site=site)
@@ -132,11 +147,7 @@ def new_tenant(site, tid, workflows_dir=None, import_workflows=True, publish=Tru
         changed += stack.connect(site, net, sites.container(sites.base_project(cfg), "smtp-sink"))
     changed += stack.tenant_up(site, tid)
 
-    env_extra = {"SCOUT_TENANT": tid, "SCOUT_SITE": site, "SCOUT_PG_CONTAINER": sites.pg_container(cfg),
-                 "NOVASCOUT_PG_CONTAINER": sites.pg_container(cfg), "SCOUT_PG_SUPERUSER": pg.superuser}
-    for k in ("SCOUT_TENANTS_DIR", "SCOUT_SITES_DIR"):
-        if os.environ.get(k):
-            env_extra[k] = os.environ[k]
+    env_extra = child_env(site, tid, cfg, pg.superuser)
     if migrate:
         run_optional(MIGRATE, ["--tenant", tid, "--site", site], "migrations", env_extra)
         # W7: the runtime settings (operator address, opt-out line, caps, GPU gate...) -- without them a client

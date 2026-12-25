@@ -93,5 +93,22 @@ class StartDecision(unittest.TestCase):
         self.assertEqual(self._run("cloud", "active", pc)[0], "standby")
 
 
+class ChildEnv(unittest.TestCase):
+    """4. new-tenant's child scripts get the site's container AND database: amitrix's settings sync defaults to
+    the pre-tenancy `novascout` database, which does not exist in a deploy/ site's Postgres (cutover finding)."""
+
+    def test_amitrix_sync_targets_the_sites_database(self):
+        from scoutdeploy import tenantops, sites
+        cfg = sites.config("pc")
+        env = tenantops.child_env("pc", "amitrix", cfg, "novascout")
+        self.assertEqual(env["NOVASCOUT_PG_CONTAINER"], sites.pg_container(cfg))
+        self.assertEqual(env["NOVASCOUT_DB"], "db_amitrix")
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "n8n", "sendtrack"))
+        import sync_settings
+        with mock.patch.dict(os.environ, env):
+            c, d, _ = sync_settings.target("amitrix", "pc", None, None)
+        self.assertEqual((c, d), (sites.pg_container(cfg), "db_amitrix"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

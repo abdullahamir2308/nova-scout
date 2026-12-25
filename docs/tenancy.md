@@ -128,7 +128,7 @@ under `tenants/dry…/` (ignored).
 
 - **Legacy mapping, tenant `amitrix` only.** While `tenants/amitrix/secrets.env` lacks a key, the loader reads
   the root `.env` names: `NOVASCOUT_MAILBOX_PASSWORD`, `N8N_ENCRYPTION_KEY` (must stay the same value: the
-  existing n8n credentials are encrypted with it), `N8N_PASSWORD`, `NOVASCOUT_DASHBOARD_DB_PASSWORD`, `NOVASCOUT_OPERATOR_EMAIL`,
+  existing n8n credentials are encrypted with it), `N8N_PASSWORD`, `N8N_EMAIL` (as `N8N_OWNER_EMAIL`, added at the W7 cutover: the restored n8n keeps the operator's own owner login), `NOVASCOUT_DASHBOARD_DB_PASSWORD`, `NOVASCOUT_OPERATOR_EMAIL`,
   `APOLLO_KEY`, `ANTHROPIC_API_KEY`. `DB_OWNER_PASSWORD` has no legacy value; it is generated at cutover.
 - Base secrets: `deploy/secrets/base.env` — `SCOUT_PG_SUPERUSER` (default the legacy `POSTGRES_USER`,
   `novascout`), `SCOUT_PG_SUPERUSER_PASSWORD`, `SCOUT_CONTROL_DB_PASSWORD`, `SCOUT_DASHBOARD_SESSION_KEY`,

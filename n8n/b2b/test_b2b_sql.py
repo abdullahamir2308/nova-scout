@@ -106,7 +106,7 @@ def main():
     tmp = T.tmpdir("w6-sql-")
     try:
         dump = lambda *a: subprocess.run(["docker", "exec", PG, "pg_dump", "-U", PGUSER, "--no-owner"] + list(a) +
-                                         ["novascout"], stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode(
+                                         [os.environ.get("NOVASCOUT_PG_DB", "novascout")], stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode(
             "utf-8", "replace")
         psql(SCRATCH, dump("--schema-only"))
         psql(SCRATCH, dump("--data-only", "-t", "niches", "-t", "hold_reason_classes"))

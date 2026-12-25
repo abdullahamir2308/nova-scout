@@ -95,9 +95,9 @@ services:
       base: {}
 
   grafana:
-    # Operator-only detailed view, pc only (profile grafana). Same settings as the root compose. Its data source
-    # file (dashboard/grafana/provisioning, W5's) still names novascout/nova_dashboard; W5/W7 point it at
-    # db_amitrix as t_amitrix_dash, whose password arrives here as NOVASCOUT_DASHBOARD_DB_PASSWORD.
+    # Operator-only detailed view, pc only (profile grafana). Same settings as the root compose, except the data
+    # source: dashboard/grafana/tenant/novascout.yaml is mounted over the root stack's file and points Grafana at
+    # db_amitrix as t_amitrix_dash, whose password arrives here as NOVASCOUT_DASHBOARD_DB_PASSWORD (W7).
     image: @@IMG_GRAFANA@@
     profiles: ["grafana"]
     restart: unless-stopped
@@ -128,6 +128,7 @@ services:
     volumes:
       - grafana_data:/var/lib/grafana
       - @@REPO@@/dashboard/grafana/provisioning:/etc/grafana/provisioning:ro
+      - @@REPO@@/dashboard/grafana/tenant/novascout.yaml:/etc/grafana/provisioning/datasources/novascout.yaml:ro
       - @@REPO@@/dashboard/grafana/dashboards:/etc/grafana/dashboards:ro
     ports:
       - "127.0.0.1:@@PORT_GRAFANA@@:3000"

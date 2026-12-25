@@ -12,7 +12,13 @@ Conventions: PowerShell 5.1 from `D:\projects\nova-scout`, unless marked **[Git 
 | Containers | `nova-scout-postgres-1`, `nova-scout-n8n-1`, ... | base: `scout-base-postgres-1` ... ; tenant `amitrix`: `scout-t-amitrix-n8n-1` |
 | Database | `novascout` (user `novascout`) | `db_amitrix` (user `novascout`) |
 
-Until the cutover you are on the old stack. On 2026-12-25 that was still true (`deploy/state/` did not exist). **After the cutover the old stack's data is kept 14 days for rollback. Never run both: they use the same ports (5432, 3001, 5678, 8080, 3000).** The cutover itself is a one-off done with the operator; it is not in this file.
+**You are on the new stack.** The cutover was done on 2026-12-25, 15:37-15:53 UTC: the old n8n stopped, `novascout` and `n8n` dumped to `%USERPROFILE%\scout-backups\pc\cutover-legacy-20261225T153723Z\`, the old stack stopped, both restored as `db_amitrix` / `n8n_amitrix` (every table's row count equal), migrations 034-052 applied, the 14 workflows published, and the first send from the new stack at 16:00:44 UTC. The n8n login, its credentials and its execution history came across unchanged. NocoDB and Grafana kept their data (volumes copied); NocoDB's connection and Grafana's data source now point at `db_amitrix`. **Never run both stacks: they use the same ports (5432, 3001, 5678, 8080, 3000).**
+
+The dashboard at http://127.0.0.1:3001 now needs a login. The operator login was created at the cutover; its one-time password is in `%USERPROFILE%\scout-dashboard-login.txt`. Save it somewhere safe, then delete that file. A forgotten password: `python dashboard/manage_users.py reset <email>`.
+
+**Old-stack tools.** Scripts under `n8n/` that predate tenancy default to the old container and database. Point them at the new ones first. PowerShell: `$env:NOVASCOUT_PG_CONTAINER = "scout-base-postgres-1"; $env:NOVASCOUT_PG_DB = "db_amitrix"`, then e.g. `python n8n/sendtrack/status_now.py`. For `reconcile_sent_mirror.py`, also set `$env:NOVASCOUT_RECONCILE_DB = "db_amitrix"`.
+
+**Rollback (until 2027-01-08).** The old stack's containers and volumes are untouched, only stopped. Running it again means losing everything the new stack has done since the cutover (sends, replies, drafts). Order: `python deploy/scout.py down --site pc`, then `docker compose up -d` from the repo root, then publish the old workflows in the old n8n if any came up unpublished. After 2027-01-08, if you do not need it: `docker compose down` (keeps the old volumes); deleting them is `docker volume rm nova-scout_postgres_data nova-scout_n8n_data nova-scout_nocodb_data nova-scout_grafana_data`, which cannot be undone.
 
 ## 1. Start and stop Scout on the PC
 
