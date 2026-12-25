@@ -61,8 +61,10 @@ def setup(root=None):
     os.makedirs(os.path.join(tdir, DRY), exist_ok=True)
     with open(os.path.join(REPO, "tenants", "_template", "tenant.json"), encoding="utf-8") as fh:
         t = json.load(fh)
+    # market clinical: the template is b2b, but a b2b tenant may only use csv/overture sources (W6) and new-tenant
+    # now seeds a b2b tenant's claims. A clinical dry client with the `sites` source is what this test needs.
     t.update(id=DRY, display_name="Dry Test", slot=1, sites=["pc", "sim"], lead_sources=[{"type": "sites"}],
-             claims=None)
+             claims=None, market="clinical")
     t["workflows"] = {"published": DRY_PUBLISHED}
     t["mailbox"] = {"address": "outreach@dryrun.invalid", "zoho_region": "eu"}
     with open(os.path.join(tdir, DRY, "tenant.json"), "w", encoding="utf-8") as fh:
