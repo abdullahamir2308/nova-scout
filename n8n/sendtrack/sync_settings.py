@@ -91,7 +91,7 @@ def niche_identities(doc):
             ("research_site", T.personalise(a["sender"]["name"], doc), T.personalise(site_title, doc))]
 
 
-def sql_for(vals, keys, niches, pairs):
+def sql_for(vals, keys, niches, pairs, retire_clinical=False):
     sql = ""
     variables = {}
     for i, k in enumerate(keys):
@@ -112,6 +112,10 @@ def sql_for(vals, keys, niches, pairs):
             tmpl = "replace(%s, %s, %s)" % (tmpl, _lit(old), _lit(new))
         sql += ("UPDATE niches SET sender_name = :'nn%d', sender_title = :'nt%d', templates = (%s)::jsonb\n"
                 " WHERE code = '%s';\n" % (j, j, tmpl, code))
+    if retire_clinical:
+        # W7: a b2b tenant drafts only its 'accounts' niche (migration 052). Migration 025's clinical rows still
+        # carry amitrix's identity, so they are switched off here rather than left active and unsigned.
+        sql += "UPDATE niches SET active = false WHERE code IN ('cro', 'research_site') AND active;\n"
     sql += ("SELECT key || ' = ' || CASE WHEN key = 'operator_email' THEN '(set)' ELSE value END || '   (updated ' || "
             "to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') || ' UTC)' FROM settings ORDER BY key;\n")
     return sql, variables
@@ -185,7 +189,8 @@ def main(argv=None):
         print("  migration 034 is not in %s: writing only %s (as before tenancy)" % (db, ", ".join(keys)))
     else:
         sys.exit("not syncing -- %s has no migration 034; run python postgres/migrate.py --tenant %s" % (db, tid))
-    sql, variables = sql_for(vals, keys, niches, pairs)
+    sql, variables = sql_for(vals, keys, niches, pairs,
+                             retire_clinical=not T.is_legacy(doc["id"]) and doc["market"] == "b2b")
     p = psql(container, user, db, "BEGIN;\n" + sql.replace("SELECT key ||", "COMMIT;\nSELECT key ||", 1), variables)
     if p.returncode != 0:
         sys.exit("psql failed:\n" + p.stderr)

@@ -139,6 +139,9 @@ class Settings(unittest.TestCase):
                 ("cro", "Dana Tester", "Head of Testing, Drytest Ltd"),
                 ("research_site", "Dana Tester", "Software Engineer, Drytest Ltd")])
             sql, variables = S.sql_for(vals, T.SYNC_SETTING_KEYS, [], [])
+            self.assertNotIn("UPDATE niches SET active = false", sql)
+            b2b_sql, _ = S.sql_for(vals, T.SYNC_SETTING_KEYS, [], [], retire_clinical=True)
+            self.assertIn("UPDATE niches SET active = false WHERE code IN ('cro', 'research_site') AND active;", b2b_sql)
             self.assertNotIn("site_state", sql)
             self.assertIn("DELETE FROM settings WHERE key = 'warmup_start';", sql)
             self.assertNotIn("ops@dryrun.invalid", sql)   # values are psql variables, never SQL text
