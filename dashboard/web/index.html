@@ -378,7 +378,7 @@ function render(){
     <div style="display:flex; align-items:center; gap:12px; margin-top:12px"><span class="chip ${g.level}">${lvlText}</span><span class="sub">${b.bounces} of ${b.sends} sends bounced</span></div></section>
 
   <section class="open c4"><h2>Send brake</h2>
-    <div class="status${paused?" crit":""}" role="status">${statusIcon}<strong>${paused?"Sending paused":"Sending: no pause"}</strong></div>
+    <div class="status${paused?" crit":""}" role="status">${statusIcon}<strong>${paused?"Sending paused":STANDBY?"Standby: this site does not send":"Sending: no pause"}</strong></div>
     ${paused&&d.brake.reasons?`<p class="sub" style="margin:12px 0 0">${esc(d.brake.reasons)}</p>`:""}
     <p class="sub" style="margin:12px 0 0">Pauses on more than ${b.brakeAt}% permanent bounces in ${b.windowDays} days, or any spam complaint.</p></section>
 
@@ -436,8 +436,10 @@ function renderWho(me){
   const pick=me.operator ? `<form method="post" action="/tenant"><select name="tenant" aria-label="Tenant">${(me.tenants||[]).map(t=>`<option value="${esc(t)}"${t===me.tenant?" selected":""}>${esc(t)}</option>`).join("")}</select><button class="btn" type="submit">Show</button></form>` : `<span>${esc(me.tenant||"")}</span>`;
   $("#who").innerHTML=`${pick}<span class="muted">${esc(me.email)}</span><form method="post" action="/logout"><button class="linkbtn" type="submit">Sign out</button></form>`;
 }
+let STANDBY = false;   // set before every render(): the brake panel must not say "no pause" on a standby site
 function renderSite(site){
   const b=$("#standby"), on=!!(site && site.standby);
+  STANDBY=on;
   b.hidden=!on; b.textContent=on ? "This site is on standby — sending is paused here" : "";
 }
 
