@@ -691,6 +691,32 @@ def load_template_rules():
 TEMPLATE_SRC, TEMPLATE_RULES_JS = load_template_rules()
 TEMPLATE_CONSTANTS = template_spec.constants(TEMPLATE_SRC, "drafting's code_template.js")
 
+# W7, docs/tenancy.md 8b "Follow-up wording by market": a b2b tenant's Build Follow-Up embeds
+# n8n/b2b/build_workflow.py's baked template (written next to SCOUT_BUILD_OUT; build_tenant.py runs the b2b
+# builder before this one). The clinical template above stays what the Section 9 checks below validate.
+MARKET = TENANT["market"]
+if MARKET == "b2b":
+    _out = os.environ.get("SCOUT_BUILD_OUT", "")
+    assert _out, "a b2b tenant builds into SCOUT_BUILD_OUT (n8n/build_tenant.py)"
+    B2B_TEMPLATE_FILE = os.path.join(os.path.dirname(os.path.abspath(_out)), "code_b2b_template.baked.js")
+    assert os.path.isfile(B2B_TEMPLATE_FILE), (
+        "%s is missing -- run n8n/b2b/build_workflow.py for this tenant first (n8n/build_tenant.py does)"
+        % B2B_TEMPLATE_FILE)
+    _b2b_src = _read(B2B_TEMPLATE_FILE)
+    _at = _b2b_src.find("// Node body")
+    assert _at != -1, "%s has no '// Node body' marker" % B2B_TEMPLATE_FILE
+    FOLLOWUP_RULES_JS = _b2b_src[:_at]
+    _missing = [f for f in TEMPLATE_USED if not re.search(r"^function %s\(" % f, FOLLOWUP_RULES_JS, re.M)]
+    assert not _missing, "the b2b template does not define %r above its Node body marker" % _missing
+    assert "$(" not in FOLLOWUP_RULES_JS and "$input" not in FOLLOWUP_RULES_JS, (
+        "the b2b template's rules section reads n8n data")
+    FOLLOWUP_COMPANY_TYPE = "account"          # lead_company_type() of a b2b lead (migration 050)
+    FOLLOWUP_DUE_FILTER = "AND lead_niche(e.raw_extraction, l.source) = 'accounts'"   # migration 052
+else:
+    FOLLOWUP_RULES_JS = None
+    FOLLOWUP_COMPANY_TYPE = "CRO"
+    FOLLOWUP_DUE_FILTER = "AND lead_company_type(e.raw_extraction, l.source) = 'CRO'"
+
 
 def _assert_followup_matches_spec():
     src = js("code_followup.js")
@@ -2700,6 +2726,12 @@ assert not _unknown, (
 assert "AND lead_company_type(e.raw_extraction, l.source) = 'CRO'" in FOLLOWUP_DUE_SQL, (
     "Find Due Follow-Ups no longer skips sites and SMOs -- the follow-up template is for CROs (Section 9, "
     "Workflow 6)")
+if MARKET == "b2b":
+    # W7: a b2b tenant follows up its b2b accounts (niche 'accounts', migration 052), nothing else.
+    assert FOLLOWUP_DUE_SQL.count("AND lead_company_type(e.raw_extraction, l.source) = 'CRO'") == 1
+    FOLLOWUP_DUE_SQL = FOLLOWUP_DUE_SQL.replace("AND lead_company_type(e.raw_extraction, l.source) = 'CRO'",
+                                                FOLLOWUP_DUE_FILTER)
+assert FOLLOWUP_DUE_FILTER in FOLLOWUP_DUE_SQL, "Find Due Follow-Ups does not filter to this market's leads"
 assert "claims_library" not in FOLLOWUP_DUE_SQL + FOLLOWUP_WRITE_SQL, (
     "Follow-Ups reads the claims library again. Since 2026-10-19 a follow-up says only the approved template.")
 
@@ -3326,11 +3358,20 @@ FOLLOWUP_JS = (
     "// Part 1, verbatim: n8n/drafting/code_template.js above its 'Node body' marker -- the\n"
     "// fixed templates and the gate a first touch is written and judged by. Part 2:\n"
     "// n8n/sendtrack/code_followup.js.\n\n"
-    + template_spec.bake_opt_out(TEMPLATE_RULES_JS, W3_TENANT["opt_out"], "drafting's code_template.js")
+    + (FOLLOWUP_RULES_JS if MARKET == "b2b" else
+       template_spec.bake_opt_out(TEMPLATE_RULES_JS, W3_TENANT["opt_out"], "drafting's code_template.js"))
     + "\n" + bake("code_followup.js", SEND_CLOCK_COUNTRIES=sorted(COUNTRY_CLOCKS))
 )
-# docs/tenancy.md 8e: the follow-up writes the line exactly when the tenant has it on (amitrix: never).
-assert ('const OPT_OUT_LINE = "";' in FOLLOWUP_JS) == (not OPT_OUT_LINE), "Build Follow-Up's opt-out line is wrong"
+if MARKET == "b2b":
+    _cro_guard = "if (str(r.company_type) !== 'CRO') return null;"
+    assert FOLLOWUP_JS.count(_cro_guard) == 1, "code_followup.js's company-type guard moved"
+    FOLLOWUP_JS = FOLLOWUP_JS.replace(_cro_guard, "if (str(r.company_type) !== '%s') return null;"
+                                      % FOLLOWUP_COMPANY_TYPE)
+    # docs/tenancy.md 8e: a client's follow-up carries its line (W6 bakes it as OPT_OUT_TEXT).
+    assert json.dumps(OPT_OUT_LINE, ensure_ascii=False) in FOLLOWUP_JS, "b2b Build Follow-Up lacks the opt-out line"
+else:
+    # docs/tenancy.md 8e: the follow-up writes the line exactly when the tenant has it on (amitrix: never).
+    assert ('const OPT_OUT_LINE = "";' in FOLLOWUP_JS) == (not OPT_OUT_LINE), "Build Follow-Up's opt-out line is wrong"
 HEALTH_JS = bake("code_health.js")
 DIGEST_JS = bake("code_digest.js", SENDER_ZONE=SENDER_ZONE, SENDER_OFFSET=SENDER_OFFSET)
 

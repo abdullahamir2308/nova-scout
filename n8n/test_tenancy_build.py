@@ -299,5 +299,51 @@ class Targets(unittest.TestCase):
             self.assertIn(build_tenant.B2B, builders)
 
 
+
+class B2BFollowUps(unittest.TestCase):
+    """W7: a b2b tenant's Follow-Ups use W6's template, follow up only its 'accounts' niche, and every follow-up
+    ends with the tenant's opt-out line (docs/tenancy.md 8b, 8e). Built with W6's own fixture tenant."""
+
+    RUN = r"""
+const fs = require('fs');
+const w = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
+const code = w.nodes.find((n) => n.name === 'Build Follow-Up').parameters.jsCode;
+const row = {lead_id: 7, action: 'draft-follow-up', next_follow_up: 1, first_subject: 'Hello',
+  first_body: 'Hi Jane,\n\nfirst touch\n', first_sent_at: '2026-12-01T10:00:00Z',
+  last_sent_at: '2026-12-01T10:00:00Z', country: 'Germany', domain: 'fitco.dryrun.invalid',
+  company_type: 'account', auto_approve_email: true, company_name: 'FitCo', contact_name: 'Jane Doe',
+  email: 'jane@fitco.dryrun.invalid', verified: true, lead_domain_blocked: false, recipient_domain_blocked: false};
+const fn = new Function('$input', 'URL', 'URLSearchParams', 'fetch', 'AbortController', code);
+const out = fn({all: () => [{json: row}]});
+const cro = fn({all: () => [{json: Object.assign({}, row, {company_type: 'CRO'})}]});
+process.stdout.write(JSON.stringify({draft: out[0].json.payload.draft, cro: cro}));
+"""
+
+    def test_b2b_follow_ups(self):
+        if not os.path.isfile(os.path.join(REPO, build_tenant.B2B)):
+            self.skipTest("n8n/b2b/build_workflow.py (W6) is not in this checkout")
+        fixtures = os.path.join(REPO, "n8n", "b2b", "fixtures")
+        with Tmp() as t:
+            out = os.path.join(t.dir, "out")
+            p = subprocess.run([sys.executable, os.path.join(REPO, "n8n", "build_tenant.py"), "--tenant", "drywsix",
+                                "--site", "sim", "--out", out], env=clean_env(SCOUT_TENANTS_DIR=fixtures),
+                               capture_output=True, text=True, encoding="utf-8", errors="replace")
+            self.assertEqual(p.returncode, 0, p.stdout[-2000:] + p.stderr[-2000:])
+            fu = readjson(os.path.join(out, "follow-ups.json"))
+            nodes = {n["name"]: n for n in fu["nodes"]}
+            due = nodes["Find Due Follow-Ups"]["parameters"]["query"]
+            self.assertIn("AND lead_niche(e.raw_extraction, l.source) = 'accounts'", due)
+            self.assertNotIn("= 'CRO'", due)
+            self.assertIn("site_state", due)
+            r = subprocess.run(["node", "-e", self.RUN, os.path.join(out, "follow-ups.json")], capture_output=True,
+                               text=True, encoding="utf-8", errors="replace")
+            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+            got = json.loads(r.stdout)
+            body = got["draft"]["body"].rstrip().split("\n")
+            self.assertEqual(body[-1], "If this isn't relevant, reply 'no' and I won't email again.")
+            self.assertEqual(body[-2], "")
+            self.assertEqual(got["draft"]["variant"], "follow-up-1/template/b2b")
+            self.assertTrue(all(x is None for x in got["cro"]) or got["cro"] == [], got["cro"])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
