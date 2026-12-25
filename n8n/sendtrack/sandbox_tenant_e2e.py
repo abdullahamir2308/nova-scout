@@ -50,9 +50,12 @@ CLOCK = "2026-11-30T15:00:00.000Z"      # Monday: 20:00 PKT (sender day 2026-11-
 DAY_START, DAY_END = "2026-11-29T19:00:00.000Z", "2026-11-30T19:00:00.000Z"
 LINE = "If this isn't relevant, reply 'no' and I won't email again."
 TO = "hello.at.klixar.example@dryrun.invalid"
-BODY = ("Hi there,\n\nWe have yet to be properly introduced, but I'm Abdullah Amir and I'm the Founder of Amitrix "
-        "Labs. Sponsors evaluating Klixar will usually start on your website.\n\nCheers!\nAbdullah Amir\n"
-        "Founder, Amitrix Labs")
+# W7: signed as the tenant (rule T7 -- a client's build carries its own sender, never amitrix's; before W2's merge
+# the build leaked NOVASCOUT_SENDER_NAME and this body was signed as the operator).
+with io.open(os.path.join(REPO, "tenants", "_template", "tenant.json"), encoding="utf-8") as _fh:
+    _SENDER = json.load(_fh)["sender"]
+BODY = ("Hi there,\n\nWe have yet to be properly introduced, but I'm %s. Sponsors evaluating Klixar will usually "
+        "start on your website.\n\nCheers!\n%s\n%s" % (_SENDER["name"], _SENDER["name"], _SENDER["title"]))
 SINK_DIR = "/tmp/w3t_sink"
 KEEP = "--keep" in sys.argv
 TMP = tempfile.mkdtemp(prefix="w3t-e2e-")
@@ -134,12 +137,17 @@ def build():
     with io.open(os.path.join(REPO, "tenants", "_template", "tenant.json"), encoding="utf-8") as fh:
         doc = json.load(fh)
     doc.pop("$comment", None)
-    doc.update(id=TENANT, display_name="W3 sandbox client (dry)")
+    # W7: a real client is cloud-only (schema); a dry client may run on sim, where this sandbox stands.
+    # market clinical: Send's guards do not depend on the market, and a b2b build would also need W6's baked
+    # template (n8n/build_tenant.py builds that; this test builds the sendtrack stage alone).
+    doc.update(id=TENANT, display_name="W3 sandbox client (dry)", sites=["sim"], market="clinical",
+               lead_sources=[{"type": "sites"}])
     doc["mailbox"]["address"] = "sender@dryrun.invalid"
     doc["opt_out"] = {"enabled": True, "text": LINE}
     with io.open(os.path.join(tdir, "tenant.json"), "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=2)
-    env = dict(os.environ, SCOUT_TENANTS_DIR=os.path.join(TMP, "tenants"), SCOUT_TENANT=TENANT,
+    env = dict(os.environ, SCOUT_TENANTS_DIR=os.path.join(TMP, "tenants"), SCOUT_TENANT=TENANT, SCOUT_SITE="sim",
+               SCOUT_BUILD_OUT=os.path.join(TMP, "build"),
                SENDTRACK_OUT=os.path.join(TMP, "shipped"), SENDTRACK_VARIANTS_OUT=os.path.join(TMP, "variants"),
                SENDTRACK_DRYRUN_NOW=CLOCK, PYTHONIOENCODING="utf-8")
     p = subprocess.run([sys.executable, os.path.join(HERE, "build_workflow.py")], env=env, stdout=subprocess.PIPE,

@@ -185,8 +185,11 @@ def run_all(tmp, keep):
 
     print("\n== schema: postgres/migrations/*.sql in order on %s" % DB)
     migs = sorted(glob.glob(os.path.join(REPO, "postgres", "migrations", "*.sql")))
+    # W7: the psql variables postgres/migrate.py sets (migration 035 refuses to run without them).
+    mvars = ["-v", "tenant_id=" + TID, "-v", "owner_role=t_%s_owner" % TID, "-v", "dash_role=t_%s_dash" % TID]
     for m in migs:
-        psql(io.open(m, encoding="utf-8").read())
+        sh(["docker", "exec", "-i", PG, "psql", "-U", PGUSER, "-d", DB, "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"]
+           + mvars, stdin=io.open(m, encoding="utf-8").read())
     print("  applied %d migrations (%s .. %s)" % (len(migs), os.path.basename(migs[0]), os.path.basename(migs[-1])))
 
     print("\n== seed_tenant.py")

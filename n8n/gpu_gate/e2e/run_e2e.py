@@ -149,11 +149,11 @@ def setup(tmp):
     for s in ("pc", "cloud", "sim"):
         with io.open(os.path.join(REPO, "deploy", "sites", s + ".json"), encoding="utf-8") as fh:
             cfg = json.load(fh)
-        if s == "sim":
+        if s == "pc":   # W7: the default tenant (amitrix) may run on pc, not sim; this is a temp copy
             cfg["ollama_base_url"] = STUB_URL
         with io.open(os.path.join(sites, s + ".json"), "w", encoding="utf-8") as fh:
             json.dump(cfg, fh)
-    benv = dict(ENV, SCOUT_SITE="sim", SCOUT_SITES_DIR=sites, ENRICHMENT_OUT=os.path.join(tmp, "enrichment.json"),
+    benv = dict(ENV, SCOUT_SITE="pc", SCOUT_SITES_DIR=sites, ENRICHMENT_OUT=os.path.join(tmp, "enrichment.json"),
                 SCORING_OUT=os.path.join(tmp, "scoring.json"), GPUNUDGE_OUT=os.path.join(tmp, "gpu-nudge.json"))
     for stage in ("enrichment", "scoring", "gpu_gate"):
         p = subprocess.run([sys.executable, os.path.join(REPO, "n8n", stage, "build_workflow.py")], env=benv,
